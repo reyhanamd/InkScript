@@ -1,0 +1,6 @@
+{
+  "name": "InkScript",
+  "description": "Convert assignment questions into realistic handwritten-style assignment PDFs with AI answers, notebook templates, and intelligent page fitting.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
