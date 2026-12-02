@@ -20,10 +20,38 @@ import {
 
 const NVIDIA_API_BASE = 'https://integrate.api.nvidia.com/v1';
 
-// In-memory live model catalog cache (refreshed lazily or in background every 30 min)
+// In-memory live model catalog & health cooldown cache
 let cachedLiveModels: string[] = [];
 let cacheTimestamp = 0;
 const MODEL_CACHE_TTL_MS = 30 * 60 * 1000;
+const MODEL_COOLDOWN_MS = 5 * 60 * 1000;
+const modelCooldownUntil = new Map<string, number>();
+let lastHealthyModel: string | null = null;
+
+function markModelUnhealthy(modelId: string) {
+  modelCooldownUntil.set(modelId, Date.now() + MODEL_COOLDOWN_MS);
+  if (lastHealthyModel === modelId) {
+    lastHealthyModel = null;
+  }
+}
+
+function markModelHealthy(modelId: string) {
+  modelCooldownUntil.delete(modelId);
+  lastHealthyModel = modelId;
+}
+
+function getActiveUnhealthySet(): Set<string> {
+  const now = Date.now();
+  const unhealthy = new Set<string>();
+  for (const [id, until] of modelCooldownUntil.entries()) {
+    if (until > now) {
+      unhealthy.add(id);
+    } else {
+      modelCooldownUntil.delete(id);
+    }
+  }
+  return unhealthy;
+}
 
 async function fetchLiveModelIds(
   apiKey?: string,
@@ -77,7 +105,12 @@ function getFastInitialModelCandidates(preferredModel?: string): string[] {
   ) {
     void fetchLiveModelIds(undefined, false);
   }
-  return buildFallbackModelChain(cachedLiveModels, preferredModel);
+  const unhealthy = getActiveUnhealthySet();
+  const effectivePreferred =
+    lastHealthyModel && !unhealthy.has(lastHealthyModel)
+      ? lastHealthyModel
+      : preferredModel;
+  return buildFallbackModelChain(cachedLiveModels, effectivePreferred, unhealthy);
 }
 
 export function validateApiKeyFormat(key: string): {
@@ -190,7 +223,7 @@ async function callChatCompletionWithFallback(params: {
     message: 'Could not reach AI service.',
   };
 
-  for (let attempt = 0; attempt < 4; attempt++) {
+  for (let attempt = 0; attempt < 5; attempt++) {
     const nextModel = candidates.find((m) => !tried.has(m));
     if (!nextModel) break;
     tried.add(nextModel);
@@ -216,21 +249,31 @@ async function callChatCompletionWithFallback(params: {
 
       if (!response.ok) {
         const errBody = await response.text().catch(() => '');
-        if (isModelRetiredOrMissingError(response.status, errBody)) {
-          lastError = mapNvidiaHttpError(response.status, errBody);
-          if (!refreshedOnFailure) {
-            refreshedOnFailure = true;
-            const freshIds = await fetchLiveModelIds(params.apiKey, true);
-            candidates = buildFallbackModelChain(freshIds, undefined);
-          }
-          continue;
+        if (response.status === 401 || response.status === 403) {
+          return { ok: false, error: mapNvidiaHttpError(response.status, errBody) };
         }
-        return { ok: false, error: mapNvidiaHttpError(response.status, errBody) };
+        markModelUnhealthy(nextModel);
+        lastError = mapNvidiaHttpError(response.status, errBody);
+        if (
+          !refreshedOnFailure &&
+          isModelRetiredOrMissingError(response.status, errBody)
+        ) {
+          refreshedOnFailure = true;
+          const freshIds = await fetchLiveModelIds(params.apiKey, true);
+          candidates = buildFallbackModelChain(
+            freshIds,
+            undefined,
+            getActiveUnhealthySet()
+          );
+        }
+        continue;
       }
 
       const data = await response.json();
       const rawText = data?.choices?.[0]?.message?.content;
-      if (!rawText || typeof rawText !== 'string' || !rawText.trim()) {
+      const cleaned = typeof rawText === 'string' ? formatAnswer(rawText) : '';
+      if (!cleaned) {
+        markModelUnhealthy(nextModel);
         lastError = {
           status: 502,
           message: 'The model returned an empty response. Trying next active model...',
@@ -238,24 +281,32 @@ async function callChatCompletionWithFallback(params: {
         continue;
       }
 
+      markModelHealthy(nextModel);
       return { ok: true, content: rawText, modelUsed: nextModel };
     } catch (err) {
+      markModelUnhealthy(nextModel);
       if (err instanceof Error && err.name === 'AbortError') {
-        return {
-          ok: false,
-          error: {
-            status: 504,
-            message: 'AI generation timed out. Please try again.',
-          },
+        lastError = {
+          status: 504,
+          message: 'AI model took too long to respond. Please try again.',
+        };
+      } else {
+        lastError = {
+          status: 502,
+          message:
+            'Network error while contacting AI service. Your existing work is preserved.',
         };
       }
-      return {
-        ok: false,
-        error: {
-          status: 502,
-          message: 'Network error while contacting AI service. Your existing work is preserved.',
-        },
-      };
+      if (!refreshedOnFailure) {
+        refreshedOnFailure = true;
+        const freshIds = await fetchLiveModelIds(params.apiKey, false);
+        candidates = buildFallbackModelChain(
+          freshIds,
+          undefined,
+          getActiveUnhealthySet()
+        );
+      }
+      continue;
     } finally {
       clearTimeout(timer);
     }
@@ -279,8 +330,8 @@ export async function testNvidiaConnection(
     preferredModel: modelId || SUPPORTED_NVIDIA_MODELS[0].id,
     messages: [{ role: 'user', content: 'Reply with the single word: OK' }],
     temperature: 0,
-    maxTokens: 16,
-    timeoutMs: 15000,
+    maxTokens: 32,
+    timeoutMs: 8000,
   });
 
   if (!res.ok) {
@@ -363,7 +414,7 @@ function buildAnswerPrompts(params: GenerateAnswerParams): {
     params.question.marks ? ` (${params.question.marks} marks)` : ''
   }: ${params.question.text}${subText}`;
 
-  const maxTokens = Math.min(1800, Math.max(260, Math.round(targetWords * 2.1)));
+  const maxTokens = Math.min(2200, Math.max(450, Math.round(targetWords * 2.5)));
   return { systemPrompt, userPrompt, maxTokens };
 }
 
@@ -381,7 +432,7 @@ export async function generateSingleAnswer(
     ],
     temperature: 0.35,
     maxTokens,
-    timeoutMs: 35000,
+    timeoutMs: 14000,
   });
 
   if (!res.ok) {
@@ -402,9 +453,30 @@ export async function generateSingleAnswer(
   return { ok: true, content: formatted };
 }
 
+async function readChunkWithTimeout(
+  reader: ReadableStreamDefaultReader<Uint8Array>,
+  timeoutMs: number
+): Promise<ReadableStreamReadResult<Uint8Array>> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      reader.read(),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          const err = new Error('Stream inactivity timeout');
+          err.name = 'AbortError';
+          reject(err);
+        }, timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 /**
  * Streams an answer token-by-token from NVIDIA NIM with automatic active-model
- * fallback on 404/410 and clean `<think>` tag filtering.
+ * fallback on stalls, timeouts, 404/410, or 429/5xx, plus clean `<think>` filtering.
  */
 export async function streamSingleAnswer(
   params: GenerateAnswerParams,
@@ -420,15 +492,22 @@ export async function streamSingleAnswer(
     message: 'Could not reach AI service.',
   };
 
-  for (let attempt = 0; attempt < 4; attempt++) {
+  for (let attempt = 0; attempt < 5; attempt++) {
     const nextModel = candidates.find((m) => !tried.has(m));
     if (!nextModel) break;
     tried.add(nextModel);
 
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 45000);
+    // Initial 10s connection timeout; once streaming begins we clear and enforce 12s per-chunk timeout + 45s cap
+    let connectTimer: ReturnType<typeof setTimeout> | undefined = setTimeout(
+      () => controller.abort(),
+      10000
+    );
+    const totalTimer = setTimeout(() => controller.abort(), 45000);
     const onAbort = () => controller.abort();
     externalSignal?.addEventListener('abort', onAbort, { once: true });
+
+    let emittedAnyDelta = false;
 
     try {
       const response = await fetch(`${NVIDIA_API_BASE}/chat/completions`, {
@@ -450,21 +529,35 @@ export async function streamSingleAnswer(
         signal: controller.signal,
       });
 
+      if (connectTimer) {
+        clearTimeout(connectTimer);
+        connectTimer = undefined;
+      }
+
       if (!response.ok) {
         const errBody = await response.text().catch(() => '');
-        if (isModelRetiredOrMissingError(response.status, errBody)) {
-          lastError = mapNvidiaHttpError(response.status, errBody);
-          if (!refreshedOnFailure) {
-            refreshedOnFailure = true;
-            const freshIds = await fetchLiveModelIds(params.apiKey, true);
-            candidates = buildFallbackModelChain(freshIds, undefined);
-          }
-          continue;
+        if (response.status === 401 || response.status === 403) {
+          return { ok: false, error: mapNvidiaHttpError(response.status, errBody) };
         }
-        return { ok: false, error: mapNvidiaHttpError(response.status, errBody) };
+        markModelUnhealthy(nextModel);
+        lastError = mapNvidiaHttpError(response.status, errBody);
+        if (
+          !refreshedOnFailure &&
+          isModelRetiredOrMissingError(response.status, errBody)
+        ) {
+          refreshedOnFailure = true;
+          const freshIds = await fetchLiveModelIds(params.apiKey, true);
+          candidates = buildFallbackModelChain(
+            freshIds,
+            undefined,
+            getActiveUnhealthySet()
+          );
+        }
+        continue;
       }
 
       if (!response.body) {
+        markModelUnhealthy(nextModel);
         lastError = { status: 502, message: 'Empty stream from AI service.' };
         continue;
       }
@@ -476,7 +569,7 @@ export async function streamSingleAnswer(
       let rawAccumulated = '';
 
       while (true) {
-        const { done, value } = await reader.read();
+        const { done, value } = await readChunkWithTimeout(reader, 12000);
         if (done) break;
         sseBuffer += decoder.decode(value, { stream: true });
 
@@ -495,7 +588,10 @@ export async function streamSingleAnswer(
             if (typeof piece === 'string' && piece.length > 0) {
               rawAccumulated += piece;
               const cleanDelta = thinkFilter.push(piece);
-              if (cleanDelta) onDelta(cleanDelta);
+              if (cleanDelta) {
+                emittedAnyDelta = true;
+                onDelta(cleanDelta);
+              }
             }
           } catch {
             // Ignore malformed partial SSE line
@@ -504,10 +600,14 @@ export async function streamSingleAnswer(
       }
 
       const tail = thinkFilter.flush();
-      if (tail) onDelta(tail);
+      if (tail) {
+        emittedAnyDelta = true;
+        onDelta(tail);
+      }
 
       const formatted = formatAnswer(rawAccumulated);
       if (!formatted) {
+        markModelUnhealthy(nextModel);
         lastError = {
           status: 502,
           message: 'The AI model returned an empty answer. Trying next active model...',
@@ -515,6 +615,7 @@ export async function streamSingleAnswer(
         continue;
       }
 
+      markModelHealthy(nextModel);
       return { ok: true, content: formatted };
     } catch (err) {
       if (externalSignal?.aborted) {
@@ -523,24 +624,42 @@ export async function streamSingleAnswer(
           error: { status: 499, message: 'Generation cancelled.' },
         };
       }
-      if (err instanceof Error && err.name === 'AbortError') {
+      controller.abort();
+      markModelUnhealthy(nextModel);
+      if (emittedAnyDelta) {
         return {
           ok: false,
           error: {
             status: 504,
-            message: 'Answer generation timed out. Please try again.',
+            message: 'Answer stream was interrupted mid-response. Please regenerate.',
           },
         };
       }
-      return {
-        ok: false,
-        error: {
+      if (err instanceof Error && err.name === 'AbortError') {
+        lastError = {
+          status: 504,
+          message: 'AI generation timed out. Please try again.',
+        };
+      } else {
+        lastError = {
           status: 502,
-          message: 'Network error while contacting AI service. Your existing work is preserved.',
-        },
-      };
+          message:
+            'Network error while contacting AI service. Your existing work is preserved.',
+        };
+      }
+      if (!refreshedOnFailure) {
+        refreshedOnFailure = true;
+        const freshIds = await fetchLiveModelIds(params.apiKey, false);
+        candidates = buildFallbackModelChain(
+          freshIds,
+          undefined,
+          getActiveUnhealthySet()
+        );
+      }
+      continue;
     } finally {
-      clearTimeout(timer);
+      if (connectTimer) clearTimeout(connectTimer);
+      clearTimeout(totalTimer);
       externalSignal?.removeEventListener('abort', onAbort);
     }
   }
@@ -628,7 +747,7 @@ export async function analyzeAndArrangeDocument(params: {
         ],
         temperature: 0.1,
         maxTokens: 3200,
-        timeoutMs: 35000,
+        timeoutMs: 18000,
       });
     })
   );

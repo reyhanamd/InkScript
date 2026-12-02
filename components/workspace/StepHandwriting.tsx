@@ -14,12 +14,14 @@ import {
   HANDWRITING_TEMPLATES,
   PAPER_TEMPLATES,
   PEN_INK_PRESETS,
+  getHandwritingTemplate,
 } from '@/lib/templates';
 import {
   PAGE_FILTER_PRESETS,
   PDF_FORMATION_OPTIONS,
   resolvePageFilterSettings,
 } from '@/lib/handwriting-realism';
+import { resolveFormattingPreset } from '@/lib/handwriting-analysis';
 import {
   AssignmentSettings,
   HandwritingCategory,
@@ -144,14 +146,25 @@ export default function StepHandwriting({
                 <div
                   key={tpl.id}
                   className={`border-t pt-4 ${
-                    selected ? 'border-t-2 border-[#4F46E5]' : 'border-[#E2E8F0]'
+                    selected
+                      ? 'border-t-2 border-[#4F46E5]'
+                      : tpl.referenceInspired
+                      ? 'border-t-2 border-[#312E81]/35'
+                      : 'border-[#E2E8F0]'
                   }`}
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div>
-                      <h3 className="text-sm font-semibold text-[#172033]">
-                        {tpl.name}
-                      </h3>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h3 className="text-sm font-semibold text-[#172033]">
+                          {tpl.name}
+                        </h3>
+                        {tpl.referenceBadge && (
+                          <span className="text-[11px] font-semibold text-[#4F46E5]">
+                            · {tpl.referenceBadge}
+                          </span>
+                        )}
+                      </div>
                       <p className="text-xs text-[#64748B]">
                         {tpl.category} · {tpl.writingDensity}
                       </p>
@@ -195,10 +208,22 @@ export default function StepHandwriting({
                     </span>
                     <button
                       type="button"
+                      aria-pressed={selected}
+                      aria-label={
+                        selected
+                          ? `${tpl.name} (Selected)`
+                          : `Use ${tpl.name}`
+                      }
                       onClick={() =>
                         onSettingsChange({
                           ...settings,
                           handwritingTemplateId: tpl.id,
+                          questionNumberPlacement: undefined,
+                          questionNumberStyle: undefined,
+                          includeAnswerLabel: undefined,
+                          highlightHeadings: undefined,
+                          handwrittenCode: undefined,
+                          circledNumbers: undefined,
                         })
                       }
                       className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-medium ${
@@ -358,7 +383,7 @@ export default function StepHandwriting({
               </label>
               <select
                 id="hw-paper-wear"
-                value={settings.paperWear ?? 'subtle'}
+                value={settings.paperWear ?? 'clean'}
                 onChange={(e) =>
                   onSettingsChange({
                     ...settings,
@@ -367,8 +392,8 @@ export default function StepHandwriting({
                 }
                 className="mt-1 w-full rounded-lg border border-[#E2E8F0] bg-white px-3 py-2 text-sm text-[#172033] focus:border-[#4F46E5] focus:outline-none"
               >
-                <option value="clean">Clean — Flat fresh sheet</option>
-                <option value="subtle">Subtle — Grain, curl &amp; center fold</option>
+                <option value="clean">Clean — Print-friendly crisp sheet</option>
+                <option value="subtle">Subtle — Grain, curl &amp; varied fold</option>
                 <option value="creased">Creased — Deeper folds &amp; fibers</option>
               </select>
             </div>
@@ -419,6 +444,234 @@ export default function StepHandwriting({
               </span>
             </label>
           </div>
+        </section>
+
+        {/* Assignment Header Details & Academic Formatting */}
+        <section
+          aria-labelledby="header-formatting-heading"
+          className="border-t border-[#E2E8F0] pt-6"
+        >
+          {(() => {
+            const activeTemplate = getHandwritingTemplate(
+              settings.handwritingTemplateId
+            );
+            const fmt = resolveFormattingPreset(activeTemplate, settings);
+            const qModeValue =
+              fmt.questionNumberPlacement === 'inline'
+                ? 'inline'
+                : fmt.questionNumberStyle === '1)'
+                ? 'margin-paren'
+                : 'margin-q';
+
+            return (
+              <div className="space-y-4">
+                <div>
+                  <h2
+                    id="header-formatting-heading"
+                    className="text-lg font-semibold text-[#172033]"
+                  >
+                    Assignment header &amp; formatting
+                  </h2>
+                  <p className="text-xs text-[#64748B]">
+                    Optional student details render in your chosen handwriting
+                    style; blank fields are left out automatically.
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                  <div>
+                    <label
+                      htmlFor="hw-student-name"
+                      className="block text-xs font-medium text-[#64748B]"
+                    >
+                      Student name (optional)
+                    </label>
+                    <input
+                      id="hw-student-name"
+                      type="text"
+                      value={settings.studentName || ''}
+                      onChange={(e) =>
+                        onSettingsChange({
+                          ...settings,
+                          studentName: e.target.value,
+                        })
+                      }
+                      placeholder="Leave blank to omit"
+                      className="mt-1 w-full rounded-lg border border-[#E2E8F0] bg-white px-3 py-2 text-sm text-[#172033] placeholder:text-[#94A3B8] focus:border-[#4F46E5] focus:outline-none"
+                    />
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="hw-roll-number"
+                      className="block text-xs font-medium text-[#64748B]"
+                    >
+                      Roll number (optional)
+                    </label>
+                    <input
+                      id="hw-roll-number"
+                      type="text"
+                      value={settings.rollNumber || ''}
+                      onChange={(e) =>
+                        onSettingsChange({
+                          ...settings,
+                          rollNumber: e.target.value,
+                        })
+                      }
+                      placeholder="e.g., 1051"
+                      className="mt-1 w-full rounded-lg border border-[#E2E8F0] bg-white px-3 py-2 text-sm text-[#172033] placeholder:text-[#94A3B8] focus:border-[#4F46E5] focus:outline-none"
+                    />
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="hw-class-section"
+                      className="block text-xs font-medium text-[#64748B]"
+                    >
+                      Class / section (optional)
+                    </label>
+                    <input
+                      id="hw-class-section"
+                      type="text"
+                      value={settings.classSection || ''}
+                      onChange={(e) =>
+                        onSettingsChange({
+                          ...settings,
+                          classSection: e.target.value,
+                        })
+                      }
+                      placeholder="e.g., CSE-A"
+                      className="mt-1 w-full rounded-lg border border-[#E2E8F0] bg-white px-3 py-2 text-sm text-[#172033] placeholder:text-[#94A3B8] focus:border-[#4F46E5] focus:outline-none"
+                    />
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="hw-header-date"
+                      className="block text-xs font-medium text-[#64748B]"
+                    >
+                      Date (optional)
+                    </label>
+                    <input
+                      id="hw-header-date"
+                      type="text"
+                      value={settings.headerDate || ''}
+                      onChange={(e) =>
+                        onSettingsChange({
+                          ...settings,
+                          headerDate: e.target.value,
+                        })
+                      }
+                      placeholder="e.g., 27/11/2026"
+                      className="mt-1 w-full rounded-lg border border-[#E2E8F0] bg-white px-3 py-2 text-sm text-[#172033] placeholder:text-[#94A3B8] focus:border-[#4F46E5] focus:outline-none"
+                    />
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="hw-q-numbering"
+                      className="block text-xs font-medium text-[#64748B]"
+                    >
+                      Question numbering layout
+                    </label>
+                    <select
+                      id="hw-q-numbering"
+                      value={qModeValue}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        if (val === 'inline') {
+                          onSettingsChange({
+                            ...settings,
+                            questionNumberPlacement: 'inline',
+                            questionNumberStyle: 'Q1.',
+                          });
+                        } else if (val === 'margin-paren') {
+                          onSettingsChange({
+                            ...settings,
+                            questionNumberPlacement: 'margin',
+                            questionNumberStyle: '1)',
+                          });
+                        } else {
+                          onSettingsChange({
+                            ...settings,
+                            questionNumberPlacement: 'margin',
+                            questionNumberStyle: 'Q1.',
+                          });
+                        }
+                      }}
+                      className="mt-1 w-full rounded-lg border border-[#E2E8F0] bg-white px-3 py-2 text-sm text-[#172033] focus:border-[#4F46E5] focus:outline-none"
+                    >
+                      <option value="margin-q">Left margin (Q1.)</option>
+                      <option value="margin-paren">Left margin (1))</option>
+                      <option value="inline">Inline (Q1. text)</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 gap-3 pt-1 sm:grid-cols-2">
+                  <label className="flex items-center gap-2.5 text-xs text-[#172033] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={fmt.includeAnswerLabel}
+                      onChange={(e) =>
+                        onSettingsChange({
+                          ...settings,
+                          includeAnswerLabel: e.target.checked,
+                        })
+                      }
+                      className="rounded border-[#CBD5E1] text-[#4F46E5]"
+                    />
+                    <span>Show &ldquo;Ans.&rdquo; label in left margin</span>
+                  </label>
+
+                  <label className="flex items-center gap-2.5 text-xs text-[#172033] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={fmt.highlightHeadings === 'cyan'}
+                      onChange={(e) =>
+                        onSettingsChange({
+                          ...settings,
+                          highlightHeadings: e.target.checked ? 'cyan' : 'none',
+                        })
+                      }
+                      className="rounded border-[#CBD5E1] text-[#4F46E5]"
+                    />
+                    <span>Light-cyan highlight on key headings</span>
+                  </label>
+
+                  <label className="flex items-center gap-2.5 text-xs text-[#172033] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={fmt.handwrittenCode}
+                      onChange={(e) =>
+                        onSettingsChange({
+                          ...settings,
+                          handwrittenCode: e.target.checked,
+                        })
+                      }
+                      className="rounded border-[#CBD5E1] text-[#4F46E5]"
+                    />
+                    <span>Render code blocks in handwritten ink</span>
+                  </label>
+
+                  <label className="flex items-center gap-2.5 text-xs text-[#172033] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={fmt.circledNumbers}
+                      onChange={(e) =>
+                        onSettingsChange({
+                          ...settings,
+                          circledNumbers: e.target.checked,
+                        })
+                      }
+                      className="rounded border-[#CBD5E1] text-[#4F46E5]"
+                    />
+                    <span>Circle numbered list points (① ② ③)</span>
+                  </label>
+                </div>
+              </div>
+            );
+          })()}
         </section>
 
         {/* Page Camera/Scan Filters & PDF Formation */}

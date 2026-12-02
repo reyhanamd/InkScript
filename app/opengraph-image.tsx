@@ -80,7 +80,7 @@ export default function OpenGraphImage() {
             Turn your assignments into handwritten pages.
           </div>
           <div style={{ fontSize: 26, color: '#64748B', lineHeight: 1.4 }}>
-            22 authentic handwriting styles, 22 notebook paper templates, AI answers, and print-ready PDF export.
+            25 authentic handwriting styles, 23 notebook paper templates, AI answers, and print-ready PDF export.
           </div>
         </div>
       </div>

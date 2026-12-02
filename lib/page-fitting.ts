@@ -1,6 +1,7 @@
 import {
   AnswerItem,
   AssignmentSettings,
+  HandwritingFormattingPreset,
   HandwritingTemplate,
   PageFittingResult,
   PaperTemplate,
@@ -26,7 +27,11 @@ export interface ContentBlock {
   type: ContentBlockType;
   questionId: string;
   text: string;
-  marker?: string; // e.g., "•" or "1."
+  marker?: string; // e.g., "•", "1.", "→"
+  marginMarker?: string; // e.g., "Q1.", "1)", "Ans.", "→"
+  highlightColor?: 'cyan' | null;
+  isCircledNumber?: boolean;
+  underlinePrefix?: string;
   rows?: string[][]; // for table blocks
   language?: string; // for code blocks
 }
@@ -36,6 +41,10 @@ export interface RenderedLine {
   questionId: string;
   text: string;
   marker?: string;
+  marginMarker?: string;
+  highlightColor?: 'cyan' | null;
+  isCircledNumber?: boolean;
+  underlinePrefix?: string;
   indentPx: number;
   isHeading?: boolean;
   isCode?: boolean;
@@ -98,9 +107,17 @@ export function getPageGeometry(
     Math.round(Math.max(8, settings.margins.left) * PX_PER_MM_96DPI)
   );
 
-  const headerPx = settings.showHeader
+  const baseHeaderPx = settings.showHeader
     ? Math.max(18, Math.round(settings.headerSpaceMm * PX_PER_MM_96DPI))
+    : paper.hasTopicDateBox || paper.hasTopRightPageBox
+    ? 44
     : 6;
+  const headerPx = paper.hasTopicDateBox
+    ? Math.max(baseHeaderPx, 58)
+    : paper.hasTopRightPageBox
+    ? Math.max(baseHeaderPx, 46)
+    : baseHeaderPx;
+
   const footerPx =
     settings.pageNumberPosition === 'none' || settings.pageNumberPosition === 'top-right'
       ? 6
@@ -148,12 +165,23 @@ function stripInlineMarkdown(text: string): string {
     .trim();
 }
 
+function extractLeadTitlePrefix(text: string): string | undefined {
+  const dashIdx = text.indexOf(' - ');
+  const enDashIdx = text.indexOf(' — ');
+  const colonIdx = text.indexOf(': ');
+  const candidates = [dashIdx, enDashIdx, colonIdx].filter((i) => i > 2 && i <= 42);
+  if (candidates.length === 0) return undefined;
+  const cut = Math.min(...candidates);
+  return text.slice(0, cut).trim();
+}
+
 /**
  * Converts selected questions and their answers into structured rendering blocks.
  */
 export function buildAssignmentBlocks(
   questions: QuestionItem[],
-  answers: Record<string, AnswerItem>
+  answers: Record<string, AnswerItem>,
+  formatting?: Partial<HandwritingFormattingPreset>
 ): ContentBlock[] {
   const blocks: ContentBlock[] = [];
   const selectedQuestions = questions.filter((q) => {
@@ -163,6 +191,13 @@ export function buildAssignmentBlocks(
     return q.selected;
   });
 
+  const placement = formatting?.questionNumberPlacement ?? 'inline';
+  const qStyle = formatting?.questionNumberStyle ?? 'Q1.';
+  const includeAns = formatting?.includeAnswerLabel ?? false;
+  const highlightMode = formatting?.highlightHeadings ?? 'none';
+  const useCircled = formatting?.circledNumbers ?? false;
+  const underlineTitles = formatting?.underlinedHeadingTitles ?? false;
+
   for (const q of selectedQuestions) {
     const activeSubs = q.subquestions.filter((sq) => sq.selected);
     const subPrompt =
@@ -170,10 +205,16 @@ export function buildAssignmentBlocks(
         ? ` (${activeSubs.map((s) => s.label).join(', ')})`
         : '';
 
+    const qLabel = qStyle === '1)' ? `${q.number})` : `Q${q.number}.`;
+
     blocks.push({
       type: 'question-header',
       questionId: q.id,
-      text: `Q${q.number}. ${q.text}${subPrompt}`,
+      marginMarker: placement === 'margin' ? qLabel : undefined,
+      text:
+        placement === 'margin'
+          ? `${q.text}${subPrompt}`
+          : `${qLabel} ${q.text}${subPrompt}`,
     });
 
     const answer = answers[q.id];
@@ -182,12 +223,35 @@ export function buildAssignmentBlocks(
       blocks.push({
         type: 'paragraph',
         questionId: q.id,
+        marginMarker: includeAns ? 'Ans.' : undefined,
         text: '[Answer pending — generate with AI or write manually in Step 3]',
       });
       continue;
     }
 
     const answerBlocks = parseStructuredAnswer(q.id, content);
+    let attachedAns = false;
+    for (const blk of answerBlocks) {
+      if (!attachedAns && includeAns && blk.type !== 'page-break') {
+        blk.marginMarker = 'Ans.';
+        attachedAns = true;
+      }
+      if (
+        highlightMode === 'cyan' &&
+        (blk.type === 'heading' || blk.type === 'subheading')
+      ) {
+        blk.highlightColor = 'cyan';
+      }
+      if (useCircled && blk.type === 'numbered') {
+        blk.isCircledNumber = true;
+        if (blk.marker) {
+          blk.marker = blk.marker.replace(/\.$/, '');
+        }
+      }
+      if (underlineTitles && blk.type === 'numbered' && !blk.underlinePrefix) {
+        blk.underlinePrefix = extractLeadTitlePrefix(blk.text);
+      }
+    }
     blocks.push(...answerBlocks);
   }
 
@@ -315,6 +379,17 @@ export function parseStructuredAnswer(
       continue;
     }
 
+    const arrowMatch = trimmed.match(/^(?:->|→)\s+(.+)$/);
+    if (arrowMatch) {
+      blocks.push({
+        type: 'bullet',
+        questionId,
+        marker: '→',
+        text: stripInlineMarkdown(arrowMatch[1]),
+      });
+      continue;
+    }
+
     const bulletMatch = trimmed.match(/^[-*•]\s+(.+)$/);
     if (bulletMatch) {
       blocks.push({
@@ -361,35 +436,41 @@ function wrapTextToWidth(
   text: string,
   maxWidthPx: number,
   avgCharWidthPx: number,
-  measureFn?: (s: string) => number
+  measureFn?: (s: string) => number,
+  preserveLeadingIndent = false
 ): string[] {
+  const leadingSpaces = preserveLeadingIndent ? text.match(/^( +)/)?.[1] || '' : '';
   const clean = text.trim();
   if (!clean) return [''];
 
   const widthOf = (s: string) =>
     measureFn ? measureFn(s) : s.length * avgCharWidthPx;
 
-  if (widthOf(clean) <= maxWidthPx) return [clean];
+  const fullText = `${leadingSpaces}${clean}`;
+  if (widthOf(fullText) <= maxWidthPx) return [fullText];
 
   const words = clean.split(/\s+/);
   const lines: string[] = [];
   let current = '';
 
   for (const word of words) {
-    const candidate = current ? `${current} ${word}` : word;
+    const activeIndent = lines.length === 0 ? leadingSpaces : `${leadingSpaces}  `;
+    const candidate = current ? `${current} ${word}` : `${activeIndent}${word}`;
     if (widthOf(candidate) <= maxWidthPx) {
       current = candidate;
     } else {
       if (current) lines.push(current);
-      if (widthOf(word) <= maxWidthPx) {
-        current = word;
+      const nextIndent = lines.length === 0 ? leadingSpaces : `${leadingSpaces}  `;
+      const prefixedWord = `${nextIndent}${word}`;
+      if (widthOf(prefixedWord) <= maxWidthPx) {
+        current = prefixedWord;
       } else {
         // Hard-break very long token (URL or long identifier)
-        let chunk = '';
+        let chunk = nextIndent;
         for (const ch of word) {
-          if (widthOf(chunk + ch) > maxWidthPx && chunk) {
+          if (widthOf(chunk + ch) > maxWidthPx && chunk.trim().length > 0) {
             lines.push(chunk);
-            chunk = ch;
+            chunk = `${leadingSpaces}  ${ch}`;
           } else {
             chunk += ch;
           }
@@ -476,6 +557,7 @@ export function paginateBlocks(
           blockType: 'question-header',
           questionId: block.questionId,
           text: lineText,
+          marginMarker: idx === 0 ? block.marginMarker : undefined,
           indentPx: 0,
           isHeading: true,
           gapBeforeLines: idx === 0 && currentLines.length > 0 ? 1 : 0,
@@ -496,6 +578,8 @@ export function paginateBlocks(
           blockType: block.type,
           questionId: block.questionId,
           text: lineText,
+          marginMarker: idx === 0 ? block.marginMarker : undefined,
+          highlightColor: block.highlightColor,
           indentPx: 0,
           isHeading: true,
           gapBeforeLines: idx === 0 && currentLines.length > 0 ? 1 : 0,
@@ -505,7 +589,7 @@ export function paginateBlocks(
     }
 
     if (block.type === 'bullet' || block.type === 'numbered') {
-      const indent = 22;
+      const indent = block.isCircledNumber ? 26 : 22;
       const wrapped = wrapTextToWidth(
         block.text,
         Math.max(120, geometry.printableWidthPx - indent),
@@ -518,6 +602,9 @@ export function paginateBlocks(
           questionId: block.questionId,
           text: lineText,
           marker: idx === 0 ? block.marker : undefined,
+          marginMarker: idx === 0 ? block.marginMarker : undefined,
+          isCircledNumber: idx === 0 ? block.isCircledNumber : false,
+          underlinePrefix: idx === 0 ? block.underlinePrefix : undefined,
           indentPx: indent,
         });
       });
@@ -527,18 +614,21 @@ export function paginateBlocks(
     if (block.type === 'code') {
       const codeLines = block.text.split('\n');
       codeLines.forEach((cl, idx) => {
-        const safeLine = cl.replace(/\t/g, '  ');
+        const safeLine = cl.replace(/\t/g, '    ');
         const wrapped = wrapTextToWidth(
           safeLine || ' ',
-          Math.max(120, geometry.printableWidthPx - 24),
-          avgCharWidthPx * 0.92
+          Math.max(120, geometry.printableWidthPx - 28),
+          avgCharWidthPx * 0.92,
+          measureFn,
+          true
         );
         wrapped.forEach((wLine, wIdx) => {
           pushLine({
             blockType: 'code',
             questionId: block.questionId,
             text: wLine,
-            indentPx: 14,
+            marginMarker: idx === 0 && wIdx === 0 ? block.marginMarker : undefined,
+            indentPx: 18,
             isCode: true,
             gapBeforeLines: idx === 0 && wIdx === 0 && currentLines.length > 0 ? 1 : 0,
           });
@@ -559,6 +649,7 @@ export function paginateBlocks(
           blockType: 'equation',
           questionId: block.questionId,
           text: lineText,
+          marginMarker: idx === 0 ? block.marginMarker : undefined,
           indentPx: 24,
           isEquation: true,
           gapBeforeLines: idx === 0 && currentLines.length > 0 ? 1 : 0,
@@ -579,6 +670,7 @@ export function paginateBlocks(
           blockType: 'diagram',
           questionId: block.questionId,
           text: lineText,
+          marginMarker: idx === 0 ? block.marginMarker : undefined,
           indentPx: 16,
           isDiagram: true,
           gapBeforeLines: idx === 0 && currentLines.length > 0 ? 1 : 0,
@@ -593,6 +685,7 @@ export function paginateBlocks(
           blockType: 'table',
           questionId: block.questionId,
           text: row.join(' | '),
+          marginMarker: rIdx === 0 ? block.marginMarker : undefined,
           tableRow: row,
           isTableHeader: rIdx === 0,
           indentPx: 6,
@@ -609,11 +702,12 @@ export function paginateBlocks(
       avgCharWidthPx,
       measureFn
     );
-    wrapped.forEach((lineText) => {
+    wrapped.forEach((lineText, idx) => {
       pushLine({
         blockType: 'paragraph',
         questionId: block.questionId,
         text: lineText,
+        marginMarker: idx === 0 ? block.marginMarker : undefined,
         indentPx: 0,
       });
     });

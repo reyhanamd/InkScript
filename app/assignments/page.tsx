@@ -30,6 +30,7 @@ import {
   createCanvasTextMeasurer,
   ensureTemplateFontLoaded,
 } from '@/lib/handwriting-renderer';
+import { resolveFormattingPreset } from '@/lib/handwriting-analysis';
 import { exportAssignmentToPdf } from '@/lib/pdf-export';
 
 export default function MyAssignmentsPage() {
@@ -80,7 +81,11 @@ export default function MyAssignmentsPage() {
       const paper = getPaperTemplate(record.settings.paperTemplateId);
       await ensureTemplateFontLoaded(template);
       const measureFn = createCanvasTextMeasurer(template);
-      const blocks = buildAssignmentBlocks(record.questions, record.answers);
+      const blocks = buildAssignmentBlocks(
+        record.questions,
+        record.answers,
+        resolveFormattingPreset(template, record.settings)
+      );
       const { pages, geometry } = evaluatePageFit(
         blocks,
         template,

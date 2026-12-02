@@ -142,3 +142,51 @@ test('getPageGeometry keeps upper and lower page margins compact and realistic',
   assert.ok(tightGeom.marginTopPx < 20);
   assert.ok(tightGeom.marginBottomPx < 20);
 });
+
+test('buildAssignmentBlocks and paginateBlocks apply margin Q/Ans labels, cyan highlights, circled numbers, arrows, and preserve code indentation', () => {
+  const template = getHandwritingTemplate('neat-blue-notes');
+  const paper = getHandwritingTemplate('neat-blue-notes')
+    ? getPaperTemplate('slightly-gray-ruled')
+    : getPaperTemplate('standard-ruled');
+
+  const questions: QuestionItem[] = [
+    { id: 'q-1', number: '1', text: 'Explain OOP inheritance.', selected: true, subquestions: [] },
+  ];
+  const answers: Record<string, AnswerItem> = {
+    'q-1': {
+      questionId: 'q-1',
+      content: `### Fundamentals of Inheritance
+-> Key benefits:
+1. Single Inheritance - One class inherits from one parent.
+\`\`\`java
+class Animal {
+    void eat() { }
+}
+\`\`\``,
+      wordCount: 25,
+      estimatedPages: 1,
+      editedByUser: false,
+      generatedAt: '2026-12-02',
+    },
+  };
+
+  const blocks = buildAssignmentBlocks(questions, answers, template.formattingPreset);
+  assert.equal(blocks[0].marginMarker, 'Q1.');
+  assert.equal(blocks[0].text, 'Explain OOP inheritance.');
+  assert.equal(blocks[1].marginMarker, 'Ans.');
+  assert.equal(blocks[1].highlightColor, 'cyan');
+  assert.equal(blocks[2].marker, '→');
+  assert.equal(blocks[3].isCircledNumber, true);
+  assert.equal(blocks[3].underlinePrefix, 'Single Inheritance');
+
+  const geom = getPageGeometry(DEFAULT_ASSIGNMENT_SETTINGS, paper, template);
+  const pages = paginateBlocks(blocks, geom, template);
+  const codeLine = pages[0].lines.find(
+    (l) => l.isCode && l.text.includes('void eat()')
+  );
+  assert.ok(codeLine, 'Expected indented code line in paginated output');
+  assert.ok(
+    codeLine.text.startsWith('    void eat()'),
+    `Expected leading 4-space indentation to stay preserved, got "${codeLine.text}"`
+  );
+});

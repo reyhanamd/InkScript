@@ -7,7 +7,7 @@ import {
   parseSourcePageRange,
 } from '@/lib/question-parser';
 
-const BEST_AI_MODEL = 'nvidia/nemotron-3.5-lightning-30b-a3b';
+const BEST_AI_MODEL = 'nvidia/nemotron-3.5-bolt-e4b';
 
 export async function POST(req: NextRequest) {
   try {

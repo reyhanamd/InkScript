@@ -34,6 +34,39 @@ export type PdfFormationMode =
   | 'compressed-pdf'
   | 'grayscale-pdf';
 
+export type QuestionNumberPlacement = 'margin' | 'inline';
+export type QuestionNumberStyle = 'Q1.' | '1)';
+export type HeadingHighlightMode = 'none' | 'cyan';
+
+export interface HandwritingFormattingPreset {
+  questionNumberPlacement: QuestionNumberPlacement;
+  questionNumberStyle: QuestionNumberStyle;
+  includeAnswerLabel: boolean;
+  highlightHeadings: HeadingHighlightMode;
+  handwrittenCode: boolean;
+  circledNumbers: boolean;
+  underlinedHeadingTitles: boolean;
+  arrowSubMarkers?: boolean;
+}
+
+export interface HandwritingStyleAnalysis {
+  letterSlant: string;
+  letterHeight: string;
+  characterWidth: string;
+  wordSpacing: string;
+  characterSpacing: string;
+  lineSpacing: string;
+  baselineConsistency: string;
+  strokeThickness: string;
+  penColor: string;
+  letterConnections: string;
+  caseDistinction: string;
+  naturalIrregularities: string;
+  paragraphDensity: string;
+  headingAppearance: string;
+  overallNeatness: string;
+}
+
 export interface HandwritingTemplate {
   id: string;
   name: string;
@@ -56,6 +89,11 @@ export interface HandwritingTemplate {
   supportedLanguages: string[];
   previewSample: string;
   charsPerLineApprox: number;
+  referenceInspired?: boolean;
+  referenceBadge?: string;
+  recommendedPaperId?: string;
+  formattingPreset?: HandwritingFormattingPreset;
+  styleAnalysis?: HandwritingStyleAnalysis;
 }
 
 export type PaperPattern =
@@ -63,6 +101,7 @@ export type PaperPattern =
   | 'wide-ruled'
   | 'college-ruled'
   | 'narrow-ruled'
+  | 'slightly-gray'
   | 'plain'
   | 'graph'
   | 'engineering'
@@ -97,6 +136,9 @@ export interface PaperTemplate {
   marginLineColor: string;
   showLeftMarginLine: boolean;
   doubleMarginLine?: boolean;
+  hasDoubleTopRule?: boolean;
+  hasTopicDateBox?: boolean;
+  hasTopRightPageBox?: boolean;
   hasBinderHoles?: boolean;
   hasSpiralWire?: boolean;
   grainIntensity?: number; // 0.5 - 2.0 realistic paper fiber & grain level
@@ -176,6 +218,16 @@ export interface AssignmentSettings {
   targetPageCount: number;
   headerTitle: string;
   showHeader: boolean;
+  studentName?: string;
+  rollNumber?: string;
+  classSection?: string;
+  headerDate?: string;
+  questionNumberPlacement?: QuestionNumberPlacement;
+  questionNumberStyle?: QuestionNumberStyle;
+  includeAnswerLabel?: boolean;
+  highlightHeadings?: HeadingHighlightMode;
+  handwrittenCode?: boolean;
+  circledNumbers?: boolean;
   selectedModel: string;
   naturalMarginDrift?: boolean;
   humanMistakes?: HumanMistakesMode;

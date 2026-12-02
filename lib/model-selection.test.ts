@@ -16,24 +16,30 @@ test('isChatCapableModelId filters out embeddings, guards, and clip models', () 
   assert.equal(isChatCapableModelId('nvidia/nvclip'), false);
 });
 
-test('buildFallbackModelChain skips retired models and picks active ranked models', () => {
+test('buildFallbackModelChain skips retired or unhealthy models and picks active ranked models', () => {
   const liveCatalog = [
     'nvidia/embed-qa-4',
-    'google/gemma-3-12b-it',
-    'nvidia/nemotron-3.5-lightning-30b-a3b',
+    'nvidia/nemotron-3.5-bolt-e4b',
+    'nvidia/nemotron-3-ultra-550b-a55b',
     'mistralai/mistral-large-4-1t-a52b',
   ];
 
   // Old retired model requested -> automatically replaced by top active chat model
   const chain = buildFallbackModelChain(liveCatalog, 'meta/llama-3.3-70b-instruct');
-  assert.equal(chain[0], 'nvidia/nemotron-3.5-lightning-30b-a3b');
+  assert.equal(chain[0], 'nvidia/nemotron-3.5-bolt-e4b');
   assert.ok(!chain.includes('meta/llama-3.3-70b-instruct'));
   assert.ok(!chain.includes('nvidia/embed-qa-4'));
 
   // Active preferred model stays first, followed by remaining live fallbacks
-  const customChain = buildFallbackModelChain(liveCatalog, 'google/gemma-3-12b-it');
-  assert.equal(customChain[0], 'google/gemma-3-12b-it');
-  assert.equal(customChain[1], 'nvidia/nemotron-3.5-lightning-30b-a3b');
+  const customChain = buildFallbackModelChain(liveCatalog, 'nvidia/nemotron-3-ultra-550b-a55b');
+  assert.equal(customChain[0], 'nvidia/nemotron-3-ultra-550b-a55b');
+  assert.equal(customChain[1], 'nvidia/nemotron-3.5-bolt-e4b');
+
+  // Cooled-down unhealthy models are skipped automatically
+  const unhealthy = new Set(['nvidia/nemotron-3.5-bolt-e4b']);
+  const healthyChain = buildFallbackModelChain(liveCatalog, 'nvidia/nemotron-3.5-bolt-e4b', unhealthy);
+  assert.equal(healthyChain[0], 'nvidia/nemotron-3-ultra-550b-a55b');
+  assert.ok(!healthyChain.includes('nvidia/nemotron-3.5-bolt-e4b'));
 });
 
 test('isModelRetiredOrMissingError detects 410 Gone, 404, and EOL messages', () => {

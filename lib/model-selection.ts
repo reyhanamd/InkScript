@@ -1,12 +1,14 @@
 export const PREFERRED_CHAT_MODEL_ORDER: string[] = [
+  'nvidia/nemotron-3.5-bolt-e4b',
+  'nvidia/nemotron-3-ultra-550b-a55b',
+  'poolside/laguna-xs-2.1',
+  'mistralai/mistral-large-4-1t-a52b',
+  'minimaxai/minimax-m3.1-flash',
   'nvidia/nemotron-3.5-lightning-30b-a3b',
   'google/gemma-3-12b-it',
   'z-ai/glm-5.3-flash',
-  'minimaxai/minimax-m3.1-flash',
-  'mistralai/mistral-large-4-1t-a52b',
-  'nvidia/nemotron-3.5-super-vl-120b-a12b',
   'moonshotai/kimi-k3.1-pro',
-  'nvidia/nemotron-3-ultra-550b-a55b',
+  'nvidia/nemotron-3.5-super-vl-120b-a12b',
   'google/gemma-3-4b-it',
 ];
 
@@ -21,23 +23,35 @@ export function isChatCapableModelId(modelId: string): boolean {
 
 export function buildFallbackModelChain(
   liveModelIds: string[],
-  preferredModel?: string
+  preferredModel?: string,
+  unhealthyModels?: Set<string>
 ): string[] {
-  const activeChatModels = liveModelIds.filter(isChatCapableModelId);
+  const allActiveChat = liveModelIds.filter(isChatCapableModelId);
+  const healthyLive =
+    unhealthyModels && unhealthyModels.size > 0
+      ? allActiveChat.filter((id) => !unhealthyModels.has(id))
+      : allActiveChat;
+  const activeChatModels = healthyLive.length > 0 ? healthyLive : allActiveChat;
 
   if (activeChatModels.length === 0) {
     const out: string[] = [];
+    const fallbackOrder =
+      unhealthyModels && unhealthyModels.size > 0
+        ? PREFERRED_CHAT_MODEL_ORDER.filter((id) => !unhealthyModels.has(id))
+        : PREFERRED_CHAT_MODEL_ORDER;
+    const pool = fallbackOrder.length > 0 ? fallbackOrder : PREFERRED_CHAT_MODEL_ORDER;
+
     if (
       preferredModel &&
       isChatCapableModelId(preferredModel) &&
-      PREFERRED_CHAT_MODEL_ORDER.includes(preferredModel)
+      pool.includes(preferredModel)
     ) {
       out.push(preferredModel);
     }
-    for (const id of PREFERRED_CHAT_MODEL_ORDER) {
+    for (const id of pool) {
       if (!out.includes(id)) out.push(id);
     }
-    return out.slice(0, 4);
+    return out.slice(0, 5);
   }
 
   const activeSet = new Set(activeChatModels);
@@ -59,7 +73,7 @@ export function buildFallbackModelChain(
     }
   }
 
-  return chain.slice(0, 4);
+  return chain.slice(0, 5);
 }
 
 export function isModelRetiredOrMissingError(

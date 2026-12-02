@@ -38,6 +38,7 @@ import {
   PDF_FORMATION_OPTIONS,
   resolvePageFilterSettings,
 } from '@/lib/handwriting-realism';
+import { resolveFormattingPreset } from '@/lib/handwriting-analysis';
 import { PageGeometry, PagePlan } from '@/lib/page-fitting';
 import {
   PageRenderCache,
@@ -447,6 +448,12 @@ export default function StepPreview({
                   onSettingsChange({
                     ...settings,
                     handwritingTemplateId: e.target.value,
+                    questionNumberPlacement: undefined,
+                    questionNumberStyle: undefined,
+                    includeAnswerLabel: undefined,
+                    highlightHeadings: undefined,
+                    handwrittenCode: undefined,
+                    circledNumbers: undefined,
                   })
                 }
                 className="mt-1 w-full rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-2 text-xs text-[#172033]"
@@ -579,7 +586,7 @@ export default function StepPreview({
                 </label>
                 <select
                   id="preview-wear-select"
-                  value={settings.paperWear ?? 'subtle'}
+                  value={settings.paperWear ?? 'clean'}
                   onChange={(e) =>
                     onSettingsChange({
                       ...settings,
@@ -594,6 +601,42 @@ export default function StepPreview({
                 </select>
               </div>
             </div>
+
+            {(() => {
+              const fmt = resolveFormattingPreset(template, settings);
+              return (
+                <div className="grid grid-cols-2 gap-2 pt-1">
+                  <label className="inline-flex items-center gap-1.5 text-[11px] text-[#172033] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={fmt.highlightHeadings === 'cyan'}
+                      onChange={(e) =>
+                        onSettingsChange({
+                          ...settings,
+                          highlightHeadings: e.target.checked ? 'cyan' : 'none',
+                        })
+                      }
+                      className="rounded border-[#CBD5E1] text-[#4F46E5]"
+                    />
+                    <span>Cyan heading highlight</span>
+                  </label>
+                  <label className="inline-flex items-center gap-1.5 text-[11px] text-[#172033] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={fmt.handwrittenCode}
+                      onChange={(e) =>
+                        onSettingsChange({
+                          ...settings,
+                          handwrittenCode: e.target.checked,
+                        })
+                      }
+                      className="rounded border-[#CBD5E1] text-[#4F46E5]"
+                    />
+                    <span>Handwritten code</span>
+                  </label>
+                </div>
+              );
+            })()}
 
             <div className="flex items-center justify-between gap-2 pt-1">
               <label className="inline-flex items-center gap-2 text-xs text-[#172033] cursor-pointer">

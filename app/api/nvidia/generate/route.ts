@@ -11,7 +11,7 @@ import {
 } from '@/lib/types';
 
 // Automatically select a fast, active, non-EOL academic reasoning model on the server
-const BEST_AI_MODEL = 'nvidia/nemotron-3.5-lightning-30b-a3b';
+const BEST_AI_MODEL = 'nvidia/nemotron-3.5-bolt-e4b';
 
 // Simple per-process sliding window rate limiter (max 45 requests/minute per client IP)
 const rateMap = new Map<string, number[]>();

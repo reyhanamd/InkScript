@@ -12,6 +12,7 @@ import {
   PAPER_TEMPLATES,
   PEN_INK_PRESETS,
 } from '@/lib/templates';
+import { deriveStyleAnalysis } from '@/lib/handwriting-analysis';
 import {
   loadFavoriteTemplateIds,
   toggleFavoriteTemplateId,
@@ -79,7 +80,7 @@ export default function HandwritingLibraryPage() {
               Handwriting template library
             </h1>
             <p className="mt-1.5 text-sm text-[#64748B]">
-              Preview 22 authentic handwriting templates across 10 styles and test
+              Preview {HANDWRITING_TEMPLATES.length} authentic handwriting templates across 10 styles and test
               them on any notebook paper before opening the workspace.
             </p>
           </div>
@@ -255,19 +256,35 @@ export default function HandwritingLibraryPage() {
             {filteredTemplates.map((tpl) => {
               const isSelected = selectedStyleId === tpl.id;
               const isFav = favorites.includes(tpl.id);
+              const analysis = deriveStyleAnalysis(tpl);
+              const activePaperId =
+                paperId === 'standard-ruled' && tpl.recommendedPaperId
+                  ? tpl.recommendedPaperId
+                  : paperId;
               return (
                 <article
                   key={tpl.id}
                   className={`flex flex-col justify-between border-t pt-5 ${
-                    isSelected ? 'border-[#4F46E5]' : 'border-[#E2E8F0]'
+                    isSelected
+                      ? 'border-t-2 border-[#4F46E5]'
+                      : tpl.referenceInspired
+                      ? 'border-t-2 border-[#312E81]/35'
+                      : 'border-[#E2E8F0]'
                   }`}
                 >
                   <div>
                     <div className="flex items-start justify-between gap-3">
                       <div>
-                        <h2 className="text-base font-semibold text-[#172033]">
-                          {tpl.name}
-                        </h2>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <h2 className="text-base font-semibold text-[#172033]">
+                            {tpl.name}
+                          </h2>
+                          {tpl.referenceBadge && (
+                            <span className="text-[11px] font-semibold text-[#4F46E5]">
+                              · {tpl.referenceBadge}
+                            </span>
+                          )}
+                        </div>
                         <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-[#64748B]">
                           <span>{tpl.category}</span>
                           <span aria-hidden="true">·</span>
@@ -305,10 +322,31 @@ export default function HandwritingLibraryPage() {
                       {tpl.description}
                     </p>
 
+                    {tpl.referenceInspired && (
+                      <dl className="mt-2.5 grid grid-cols-2 gap-x-4 gap-y-1 border-l-2 border-[#E2E8F0] pl-3 text-[11px] text-[#64748B]">
+                        <div>
+                          <dt className="inline font-medium text-[#172033]">Slant: </dt>
+                          <dd className="inline">{analysis.letterSlant}</dd>
+                        </div>
+                        <div>
+                          <dt className="inline font-medium text-[#172033]">Ink: </dt>
+                          <dd className="inline">{analysis.penColor}</dd>
+                        </div>
+                        <div>
+                          <dt className="inline font-medium text-[#172033]">Joins: </dt>
+                          <dd className="inline">{analysis.letterConnections}</dd>
+                        </div>
+                        <div>
+                          <dt className="inline font-medium text-[#172033]">Headings: </dt>
+                          <dd className="inline">{analysis.headingAppearance}</dd>
+                        </div>
+                      </dl>
+                    )}
+
                     <div className="mt-3.5">
                       <HandwrittenSamplePreview
                         templateId={tpl.id}
-                        paperId={paperId}
+                        paperId={activePaperId}
                         penColor={penColor}
                         customText={customPreviewText || undefined}
                         compact

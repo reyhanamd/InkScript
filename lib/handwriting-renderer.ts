@@ -15,6 +15,7 @@ import {
   planLineCorrections,
   resolvePageFilterSettings,
 } from './handwriting-realism';
+import { resolveFormattingPreset } from './handwriting-analysis';
 
 /**
  * Mulberry32 deterministic PRNG so every page renders consistently across
@@ -103,46 +104,49 @@ function drawPaperTexture(
   wearMode: PaperWearMode
 ) {
   const { widthPx, heightPx } = geometry;
+  const isClean = wearMode === 'clean';
   const wearMultiplier =
-    wearMode === 'creased' ? 1.45 : wearMode === 'subtle' ? 1.1 : 0.75;
-  const intensity = (paper.grainIntensity ?? 1.0) * wearMultiplier;
+    wearMode === 'creased' ? 1.45 : wearMode === 'subtle' ? 1.05 : 0.28;
+  const intensity = (paper.grainIntensity ?? 0.8) * wearMultiplier;
   const rng = createSeededRng(hashString(`paper-${paper.id}-p${pageNumber}-${wearMode}`));
 
-  // Subtle physical paper edge illumination / natural studio scan vignette
-  const vignette = ctx.createRadialGradient(
-    widthPx * 0.48,
-    heightPx * 0.46,
-    Math.min(widthPx, heightPx) * 0.28,
-    widthPx * 0.5,
-    heightPx * 0.5,
-    Math.max(widthPx, heightPx) * 0.78
-  );
-  vignette.addColorStop(0, 'rgba(255, 255, 255, 0.05)');
-  vignette.addColorStop(0.68, 'rgba(148, 163, 184, 0.02)');
-  vignette.addColorStop(1, `rgba(100, 116, 139, ${(0.055 * wearMultiplier).toFixed(3)})`);
-  ctx.fillStyle = vignette;
-  ctx.fillRect(0, 0, widthPx, heightPx);
+  if (!isClean) {
+    // Subtle physical paper edge illumination / natural studio scan vignette
+    const vignette = ctx.createRadialGradient(
+      widthPx * 0.48,
+      heightPx * 0.46,
+      Math.min(widthPx, heightPx) * 0.28,
+      widthPx * 0.5,
+      heightPx * 0.5,
+      Math.max(widthPx, heightPx) * 0.78
+    );
+    vignette.addColorStop(0, 'rgba(255, 255, 255, 0.04)');
+    vignette.addColorStop(0.7, 'rgba(148, 163, 184, 0.015)');
+    vignette.addColorStop(1, `rgba(100, 116, 139, ${(0.045 * wearMultiplier).toFixed(3)})`);
+    ctx.fillStyle = vignette;
+    ctx.fillRect(0, 0, widthPx, heightPx);
 
-  // Soft multi-scale cellulose clouding / uneven paper density
-  ctx.save();
-  for (let i = 0; i < 16; i++) {
-    const cx = rng() * widthPx;
-    const cy = rng() * heightPx;
-    const rad = 70 + rng() * 140;
-    const g = ctx.createRadialGradient(cx, cy, 4, cx, cy, rad);
-    const tone = rng() > 0.5 ? '255,255,255' : '148,140,128';
-    const alpha = rng() > 0.5 ? 0.045 : 0.024 * wearMultiplier;
-    g.addColorStop(0, `rgba(${tone}, ${alpha.toFixed(3)})`);
-    g.addColorStop(1, `rgba(${tone}, 0)`);
-    ctx.fillStyle = g;
-    ctx.fillRect(cx - rad, cy - rad, rad * 2, rad * 2);
+    // Soft multi-scale cellulose clouding / uneven paper density
+    ctx.save();
+    for (let i = 0; i < 12; i++) {
+      const cx = rng() * widthPx;
+      const cy = rng() * heightPx;
+      const rad = 70 + rng() * 140;
+      const g = ctx.createRadialGradient(cx, cy, 4, cx, cy, rad);
+      const tone = rng() > 0.5 ? '255,255,255' : '148,140,128';
+      const alpha = rng() > 0.5 ? 0.035 : 0.018 * wearMultiplier;
+      g.addColorStop(0, `rgba(${tone}, ${alpha.toFixed(3)})`);
+      g.addColorStop(1, `rgba(${tone}, 0)`);
+      ctx.fillStyle = g;
+      ctx.fillRect(cx - rad, cy - rad, rad * 2, rad * 2);
+    }
+    ctx.restore();
   }
-  ctx.restore();
 
   // Subtle woven linen texture when pattern === 'linen'
   if (paper.pattern === 'linen') {
     ctx.save();
-    ctx.strokeStyle = 'rgba(180, 168, 148, 0.095)';
+    ctx.strokeStyle = 'rgba(180, 168, 148, 0.08)';
     ctx.lineWidth = 0.5;
     for (let x = 0; x < widthPx; x += 4) {
       ctx.beginPath();
@@ -177,29 +181,28 @@ function drawPaperTexture(
     ctx.restore();
   }
 
-  // Organic cellulose paper grain & micro-specks
-  const speckCount = Math.round(780 * intensity);
+  // Subtle organic paper grain & fibers (print-friendly light touch in clean mode)
+  const speckCount = Math.round((isClean ? 240 : 680) * intensity);
   ctx.save();
   for (let i = 0; i < speckCount; i++) {
     const x = rng() * widthPx;
     const y = rng() * heightPx;
     const isLight = rng() > 0.62;
     ctx.fillStyle = isLight
-      ? `rgba(255, 255, 255, ${(0.12 + rng() * 0.16).toFixed(2)})`
-      : `rgba(115, 108, 98, ${(0.018 + rng() * 0.032 * intensity).toFixed(3)})`;
-    const r = 0.4 + rng() * 0.95;
+      ? `rgba(255, 255, 255, ${(0.08 + rng() * 0.1).toFixed(2)})`
+      : `rgba(115, 108, 98, ${(0.012 + rng() * 0.022 * intensity).toFixed(3)})`;
+    const r = 0.4 + rng() * 0.85;
     ctx.fillRect(x, y, r, r);
   }
 
-  // Tiny natural cellulose fibers
-  const fiberCount = Math.round(125 * intensity);
-  ctx.lineWidth = 0.55;
+  const fiberCount = Math.round((isClean ? 35 : 110) * intensity);
+  ctx.lineWidth = 0.5;
   for (let i = 0; i < fiberCount; i++) {
     const x = rng() * widthPx;
     const y = rng() * heightPx;
-    const len = 2.5 + rng() * 7;
+    const len = 2.5 + rng() * 6.5;
     const angle = rng() * Math.PI * 2;
-    ctx.strokeStyle = `rgba(110, 102, 92, ${(0.025 + rng() * 0.035 * intensity).toFixed(3)})`;
+    ctx.strokeStyle = `rgba(110, 102, 92, ${(0.016 + rng() * 0.026 * intensity).toFixed(3)})`;
     ctx.beginPath();
     ctx.moveTo(x, y);
     ctx.quadraticCurveTo(
@@ -485,6 +488,17 @@ function drawBindingDetails(
   }
 }
 
+function getLeftMarginRuleX(
+  geometry: PageGeometry,
+  paper: PaperTemplate
+): number {
+  const minBindingClearance =
+    paper.hasBinderHoles || paper.hasSpiralWire ? 44 : 24;
+  return paper.pattern === 'cornell'
+    ? Math.max(minBindingClearance, geometry.marginLeftPx - 10)
+    : Math.max(minBindingClearance, geometry.marginLeftPx - 14);
+}
+
 function drawPaperBackground(
   ctx: CanvasRenderingContext2D,
   geometry: PageGeometry,
@@ -496,6 +510,7 @@ function drawPaperBackground(
     widthPx,
     heightPx,
     marginTopPx,
+    marginRightPx,
     marginBottomPx,
     marginLeftPx,
     headerPx,
@@ -503,7 +518,7 @@ function drawPaperBackground(
     lineHeightPx,
   } = geometry;
 
-  const wearMode: PaperWearMode = settings.paperWear ?? 'subtle';
+  const wearMode: PaperWearMode = settings.paperWear ?? 'clean';
   const realismSeed = settings.realismSeed ?? 1;
 
   // Base paper stock color
@@ -563,7 +578,7 @@ function drawPaperBackground(
     const step = 20;
     ctx.fillStyle = paper.lineColor;
     for (let y = firstRuleY; y <= visualBottomRuleY; y += step) {
-      for (let x = marginLeftPx; x <= widthPx - geometry.marginRightPx; x += step) {
+      for (let x = marginLeftPx; x <= widthPx - marginRightPx; x += step) {
         ctx.beginPath();
         ctx.arc(x, y, 0.95, 0, Math.PI * 2);
         ctx.fill();
@@ -574,7 +589,7 @@ function drawPaperBackground(
     ctx.save();
     ctx.strokeStyle = paper.lineColor;
     ctx.globalAlpha = 0.88;
-    ctx.lineWidth = 0.85;
+    ctx.lineWidth = 0.8;
     ctx.beginPath();
     for (let y = firstRuleY; y <= visualBottomRuleY; y += lineHeightPx) {
       ctx.moveTo(0, y);
@@ -583,23 +598,31 @@ function drawPaperBackground(
     ctx.stroke();
     ctx.restore();
 
-    // Assignment sheet / practical / exam / cornell header rule sits cleanly right at firstRuleY
+    // Assignment sheet / practical / exam / cornell / slightly-gray double top rule
     if (
+      paper.hasDoubleTopRule ||
       paper.pattern === 'assignment-sheet' ||
       paper.pattern === 'practical' ||
       paper.pattern === 'exam-sheet' ||
-      paper.pattern === 'cornell'
+      paper.pattern === 'cornell' ||
+      paper.pattern === 'slightly-gray'
     ) {
       ctx.save();
       ctx.strokeStyle = paper.marginLineColor;
-      ctx.globalAlpha = 0.85;
-      ctx.lineWidth = 1.15;
+      ctx.globalAlpha = 0.82;
+      ctx.lineWidth = 1.05;
       ctx.beginPath();
       ctx.moveTo(0, firstRuleY);
       ctx.lineTo(widthPx, firstRuleY);
-      if (paper.pattern === 'assignment-sheet' || paper.pattern === 'exam-sheet') {
-        ctx.moveTo(0, firstRuleY - 3);
-        ctx.lineTo(widthPx, firstRuleY - 3);
+      if (
+        paper.hasDoubleTopRule ||
+        paper.pattern === 'assignment-sheet' ||
+        paper.pattern === 'exam-sheet' ||
+        paper.pattern === 'slightly-gray' ||
+        paper.pattern === 'practical'
+      ) {
+        ctx.moveTo(0, firstRuleY - 3.2);
+        ctx.lineTo(widthPx, firstRuleY - 3.2);
       }
       ctx.stroke();
       ctx.restore();
@@ -619,17 +642,12 @@ function drawPaperBackground(
   }
 
   // Left vertical margin rule
+  const marginX = getLeftMarginRuleX(geometry, paper);
   if (settings.showLeftMarginLine && paper.showLeftMarginLine) {
-    const minBindingClearance =
-      paper.hasBinderHoles || paper.hasSpiralWire ? 44 : 24;
-    const marginX =
-      paper.pattern === 'cornell'
-        ? Math.max(minBindingClearance, marginLeftPx - 10)
-        : Math.max(minBindingClearance, marginLeftPx - 14);
     ctx.save();
     ctx.strokeStyle = paper.marginLineColor;
-    ctx.globalAlpha = 0.86;
-    ctx.lineWidth = 1.05;
+    ctx.globalAlpha = 0.84;
+    ctx.lineWidth = 1.0;
     ctx.beginPath();
     ctx.moveTo(marginX, 0);
     ctx.lineTo(marginX, heightPx);
@@ -641,6 +659,69 @@ function drawPaperBackground(
       ctx.lineTo(marginX - 4, heightPx);
       ctx.stroke();
     }
+    ctx.restore();
+  }
+
+  // University assignment sheet Topic / Date printed box in header zone
+  if (paper.hasTopicDateBox) {
+    const boxX = marginX + 10;
+    const boxW = Math.max(240, widthPx - marginRightPx - boxX - 4);
+    const boxH = 26;
+    const boxY = Math.max(22, firstRuleY - boxH - 10);
+    ctx.save();
+    ctx.strokeStyle = 'rgba(100, 116, 139, 0.45)';
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.42)';
+    ctx.lineWidth = 0.85;
+    ctx.beginPath();
+    ctx.rect(boxX, boxY, boxW, boxH);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = '#64748B';
+    ctx.font = '500 9.5px sans-serif';
+    ctx.textBaseline = 'alphabetic';
+    ctx.fillText('Topic', boxX + 8, boxY + 18);
+
+    const topicLineX1 = boxX + 38;
+    const dateLabelX = boxX + boxW - 148;
+    ctx.strokeStyle = 'rgba(100, 116, 139, 0.35)';
+    ctx.beginPath();
+    ctx.moveTo(topicLineX1, boxY + 19);
+    ctx.lineTo(dateLabelX - 10, boxY + 19);
+    ctx.stroke();
+
+    ctx.fillText('Date', dateLabelX, boxY + 18);
+    ctx.beginPath();
+    ctx.moveTo(dateLabelX + 26, boxY + 19);
+    ctx.lineTo(boxX + boxW - 8, boxY + 19);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // Top-right Page No. / Date printed box (Reference Preset 3 & Practical Notebook)
+  if (paper.hasTopRightPageBox) {
+    const boxW = 136;
+    const boxH = 36;
+    const boxX = widthPx - marginRightPx - boxW;
+    const boxY = Math.max(8, firstRuleY - boxH - 8);
+    ctx.save();
+    ctx.strokeStyle = paper.marginLineColor;
+    ctx.globalAlpha = 0.78;
+    ctx.lineWidth = 0.9;
+    ctx.beginPath();
+    ctx.roundRect(boxX, boxY, boxW, boxH, 4);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(boxX + 3, boxY + boxH * 0.5);
+    ctx.lineTo(boxX + boxW - 3, boxY + boxH * 0.5);
+    ctx.stroke();
+
+    ctx.globalAlpha = 0.85;
+    ctx.fillStyle = paper.marginLineColor;
+    ctx.font = '500 8.5px sans-serif';
+    ctx.textBaseline = 'alphabetic';
+    ctx.fillText('Page No. :', boxX + 6, boxY + 13);
+    ctx.fillText('Date :', boxX + 6, boxY + 30);
     ctx.restore();
   }
 
@@ -1225,6 +1306,333 @@ function applyPagePostFilter(
   destCtx.restore();
 }
 
+function drawCyanHighlighterBand(
+  ctx: CanvasRenderingContext2D,
+  startX: number,
+  widthPx: number,
+  baselineY: number,
+  fontSize: number,
+  rng: () => number
+) {
+  const padLeft = 3;
+  const padRight = 6;
+  const x1 = startX - padLeft;
+  const x2 = startX + widthPx + padRight;
+  const centerY = baselineY - fontSize * 0.28;
+  const bandWidth = Math.max(12, Math.round(fontSize * 0.72));
+
+  ctx.save();
+  ctx.lineCap = 'round';
+  ctx.strokeStyle = 'rgba(135, 226, 248, 0.45)';
+  ctx.lineWidth = bandWidth;
+  ctx.beginPath();
+  ctx.moveTo(x1, centerY + (rng() - 0.5) * 1.4);
+  ctx.quadraticCurveTo(
+    (x1 + x2) * 0.5,
+    centerY + (rng() - 0.5) * 1.6,
+    x2,
+    centerY + (rng() - 0.5) * 1.4
+  );
+  ctx.stroke();
+
+  // Slightly narrower inner highlighter sheen for authentic marker stroke look
+  ctx.strokeStyle = 'rgba(165, 243, 252, 0.34)';
+  ctx.lineWidth = Math.max(6, bandWidth * 0.58);
+  ctx.beginPath();
+  ctx.moveTo(x1 + 2, centerY - 0.8);
+  ctx.lineTo(x2 - 2, centerY - 0.4);
+  ctx.stroke();
+  ctx.restore();
+}
+
+function drawCircledNumberMarker(
+  ctx: CanvasRenderingContext2D,
+  numStr: string,
+  centerX: number,
+  baselineY: number,
+  template: HandwritingTemplate,
+  fontFamily: string,
+  penColor: string,
+  rng: () => number
+) {
+  const cleanNum = numStr.replace(/[^\dA-Za-z]/g, '') || numStr;
+  const fontSize = Math.round(template.fontSize * 0.84);
+  const circleY = baselineY - template.fontSize * 0.28;
+  const radius = Math.max(8, Math.round(template.fontSize * 0.46));
+
+  ctx.save();
+  ctx.strokeStyle = penColor;
+  ctx.globalAlpha = 0.86;
+  ctx.lineWidth = 1.0 * template.penThickness;
+  ctx.beginPath();
+  ctx.ellipse(
+    centerX,
+    circleY,
+    radius + (rng() - 0.5) * 0.8,
+    radius * 0.94 + (rng() - 0.5) * 0.8,
+    (rng() - 0.5) * 0.14,
+    0,
+    Math.PI * 2
+  );
+  ctx.stroke();
+
+  ctx.font = `${template.fontWeight} ${fontSize}px ${fontFamily}`;
+  ctx.fillStyle = penColor;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'alphabetic';
+  ctx.fillText(cleanNum, centerX, baselineY - 0.5);
+  ctx.restore();
+}
+
+function renderAssignmentHeaderZone(
+  ctx: CanvasRenderingContext2D,
+  page: PagePlan,
+  geometry: PageGeometry,
+  template: HandwritingTemplate,
+  paper: PaperTemplate,
+  settings: AssignmentSettings,
+  fontFamily: string,
+  penColor: string,
+  naturalMarginDrift: boolean,
+  inkVariation: boolean,
+  rng: () => number
+) {
+  const firstRuleY = geometry.marginTopPx + geometry.headerPx;
+  const leftMarginRuleX = getLeftMarginRuleX(geometry, paper);
+
+  const studentLineParts = [
+    settings.studentName?.trim(),
+    settings.rollNumber?.trim(),
+    settings.classSection?.trim(),
+  ].filter((v): v is string => Boolean(v));
+  const studentHeaderStr = studentLineParts.join('  -  ');
+  const titleStr = settings.showHeader ? settings.headerTitle.trim() : '';
+  const dateStr = settings.headerDate?.trim() || '';
+
+  // Fill top-right printed Page No. / Date box if paper has one
+  if (paper.hasTopRightPageBox) {
+    const boxW = 136;
+    const boxH = 36;
+    const boxX = geometry.widthPx - geometry.marginRightPx - boxW;
+    const boxY = Math.max(8, firstRuleY - boxH - 8);
+    const pageStr = String(page.pageNumber).padStart(2, '0');
+    drawHandwrittenTextLine(
+      ctx,
+      pageStr,
+      boxX + 58,
+      boxY + 14,
+      template,
+      fontFamily,
+      penColor,
+      rng,
+      { fontSizeScale: 0.74, lineWidthPx: 70, inkVariation }
+    );
+    if (dateStr) {
+      drawHandwrittenTextLine(
+        ctx,
+        dateStr,
+        boxX + 42,
+        boxY + 30.5,
+        template,
+        fontFamily,
+        penColor,
+        rng,
+        { fontSizeScale: 0.7, lineWidthPx: 86, inkVariation }
+      );
+    }
+  }
+
+  // Fill University Assignment Sheet printed Topic / Date box
+  if (paper.hasTopicDateBox) {
+    const boxX = leftMarginRuleX + 10;
+    const boxW = Math.max(
+      240,
+      geometry.widthPx - geometry.marginRightPx - boxX - 4
+    );
+    const boxH = 26;
+    const boxY = Math.max(22, firstRuleY - boxH - 10);
+
+    if (page.pageNumber === 1 && studentHeaderStr) {
+      ctx.save();
+      ctx.font = `${template.fontWeight} ${Math.round(
+        template.fontSize * 0.9
+      )}px ${fontFamily}`;
+      const sw = ctx.measureText(studentHeaderStr).width;
+      const sx = Math.max(boxX + 4, boxX + (boxW - sw) * 0.35);
+      ctx.restore();
+      drawHandwrittenTextLine(
+        ctx,
+        studentHeaderStr,
+        sx,
+        Math.max(15, boxY - 4),
+        template,
+        fontFamily,
+        penColor,
+        rng,
+        { fontSizeScale: 0.9, lineWidthPx: boxW, inkVariation }
+      );
+    }
+
+    if (titleStr && page.pageNumber === 1) {
+      drawHandwrittenTextLine(
+        ctx,
+        titleStr,
+        boxX + 42,
+        boxY + 18,
+        template,
+        fontFamily,
+        penColor,
+        rng,
+        {
+          fontSizeScale: 0.84,
+          lineWidthPx: boxW - 195,
+          inkVariation,
+        }
+      );
+    } else if (titleStr) {
+      ctx.save();
+      ctx.globalAlpha = 0.62;
+      drawHandwrittenTextLine(
+        ctx,
+        titleStr,
+        boxX + 42,
+        boxY + 18,
+        template,
+        fontFamily,
+        penColor,
+        rng,
+        {
+          fontSizeScale: 0.76,
+          lineWidthPx: boxW - 195,
+          inkVariation,
+        }
+      );
+      ctx.restore();
+    }
+
+    if (dateStr) {
+      drawHandwrittenTextLine(
+        ctx,
+        dateStr,
+        boxX + boxW - 118,
+        boxY + 18,
+        template,
+        fontFamily,
+        penColor,
+        rng,
+        { fontSizeScale: 0.78, lineWidthPx: 112, inkVariation }
+      );
+    }
+    return;
+  }
+
+  // Standard sheets: render optional student info + assignment title neatly above firstRuleY
+  const rightReservedPx = paper.hasTopRightPageBox ? 146 : 0;
+  const availableHeaderW = Math.max(
+    180,
+    geometry.printableWidthPx - rightReservedPx
+  );
+  const headerY = Math.max(24, firstRuleY - 12);
+
+  if (page.pageNumber === 1) {
+    if (studentHeaderStr && titleStr) {
+      // Student name/roll/section neatly on top line, assignment title below it
+      drawHandwrittenTextLine(
+        ctx,
+        studentHeaderStr,
+        geometry.marginLeftPx + (naturalMarginDrift ? (rng() - 0.4) * 4 : 0),
+        Math.max(14, headerY - 18),
+        template,
+        fontFamily,
+        penColor,
+        rng,
+        { fontSizeScale: 0.76, lineWidthPx: availableHeaderW, inkVariation }
+      );
+    } else if (studentHeaderStr && !titleStr) {
+      drawHandwrittenTextLine(
+        ctx,
+        studentHeaderStr,
+        geometry.marginLeftPx + (naturalMarginDrift ? (rng() - 0.4) * 4 : 0),
+        headerY,
+        template,
+        fontFamily,
+        penColor,
+        rng,
+        { fontSizeScale: 0.84, lineWidthPx: availableHeaderW, inkVariation }
+      );
+    }
+
+    if (titleStr) {
+      ctx.save();
+      ctx.font = `${Math.min(700, template.fontWeight + 150)} ${Math.round(
+        template.fontSize * 0.94
+      )}px ${fontFamily}`;
+      const titleW = ctx.measureText(titleStr).width;
+      ctx.restore();
+      const titleX =
+        paper.hasTopRightPageBox && titleW < availableHeaderW - 24
+          ? geometry.marginLeftPx +
+            Math.max(0, (availableHeaderW - titleW) * 0.42)
+          : geometry.marginLeftPx + (naturalMarginDrift ? (rng() - 0.4) * 5 : 0);
+
+      drawHandwrittenTextLine(
+        ctx,
+        titleStr,
+        titleX,
+        headerY,
+        template,
+        fontFamily,
+        penColor,
+        rng,
+        {
+          fontSizeScale: 0.94,
+          bold: true,
+          underline: true,
+          lineWidthPx: availableHeaderW,
+          inkVariation,
+        }
+      );
+    }
+
+    if (
+      dateStr &&
+      !paper.hasTopRightPageBox &&
+      settings.pageNumberPosition !== 'top-right'
+    ) {
+      drawHandwrittenTextLine(
+        ctx,
+        `Date: ${dateStr}`,
+        geometry.widthPx - geometry.marginRightPx - 120,
+        headerY,
+        template,
+        fontFamily,
+        penColor,
+        rng,
+        { fontSizeScale: 0.76, lineWidthPx: 118, inkVariation }
+      );
+    }
+  } else if (titleStr) {
+    ctx.save();
+    ctx.globalAlpha = 0.65;
+    drawHandwrittenTextLine(
+      ctx,
+      titleStr,
+      geometry.marginLeftPx + (naturalMarginDrift ? (rng() - 0.4) * 4 : 0),
+      headerY,
+      template,
+      fontFamily,
+      penColor,
+      rng,
+      {
+        fontSizeScale: 0.78,
+        lineWidthPx: availableHeaderW,
+        inkVariation,
+      }
+    );
+    ctx.restore();
+  }
+}
+
 function renderRawPageToContext(
   ctx: CanvasRenderingContext2D,
   page: PagePlan,
@@ -1248,6 +1656,8 @@ function renderRawPageToContext(
   const naturalMarginDrift = settings.naturalMarginDrift ?? true;
   const inkVariation = settings.inkVariation ?? true;
   const realismSeed = settings.realismSeed ?? 1;
+  const formatting = resolveFormattingPreset(template, settings);
+  const useHandwrittenCode = formatting.handwrittenCode;
 
   const pageSeedStr = `${realismSeed}-${page.pageNumber}-${template.id}-${paper.id}-${page.lines
     .map((l) => l.text)
@@ -1255,49 +1665,23 @@ function renderRawPageToContext(
   const rng = createSeededRng(hashString(pageSeedStr));
 
   const firstRuleY = geometry.marginTopPx + geometry.headerPx;
+  const leftMarginRuleX = getLeftMarginRuleX(geometry, paper);
+  const minLeftMarginEdge =
+    paper.hasBinderHoles || paper.hasSpiralWire ? 44 : 14;
 
-  // Header metadata sits cleanly right above the first rule line (no huge top gap)
-  if (settings.showHeader && settings.headerTitle.trim()) {
-    const headerY = Math.max(20, firstRuleY - 9);
-    if (page.pageNumber === 1) {
-      drawHandwrittenTextLine(
-        ctx,
-        settings.headerTitle.trim(),
-        geometry.marginLeftPx + (naturalMarginDrift ? (rng() - 0.4) * 5 : 0),
-        headerY,
-        template,
-        fontFamily,
-        penColor,
-        rng,
-        {
-          fontSizeScale: 0.96,
-          bold: true,
-          underline: true,
-          lineWidthPx: geometry.printableWidthPx,
-          inkVariation,
-        }
-      );
-    } else {
-      ctx.save();
-      ctx.globalAlpha = 0.65;
-      drawHandwrittenTextLine(
-        ctx,
-        settings.headerTitle.trim(),
-        geometry.marginLeftPx + (naturalMarginDrift ? (rng() - 0.4) * 4 : 0),
-        headerY,
-        template,
-        fontFamily,
-        penColor,
-        rng,
-        {
-          fontSizeScale: 0.78,
-          lineWidthPx: geometry.printableWidthPx,
-          inkVariation,
-        }
-      );
-      ctx.restore();
-    }
-  }
+  renderAssignmentHeaderZone(
+    ctx,
+    page,
+    geometry,
+    template,
+    paper,
+    settings,
+    fontFamily,
+    penColor,
+    naturalMarginDrift,
+    inkVariation,
+    rng
+  );
 
   // Render content lines aligned to ruled lines with organic margin drift, slope, and mistakes
   const startRuleY = firstRuleY;
@@ -1310,6 +1694,41 @@ function renderRawPageToContext(
     const baselineY = startRuleY + (idx + 1) * geometry.lineHeightPx - 5;
 
     if (!line.text && !line.tableRow) continue;
+
+    // Optional left-margin label ("Q1.", "1)", "Ans.") placed cleanly left of the margin rule
+    if (line.marginMarker) {
+      const markerText = line.marginMarker;
+      ctx.save();
+      ctx.font = `${Math.min(700, template.fontWeight + 150)} ${Math.round(
+        template.fontSize * 0.94
+      )}px ${fontFamily}`;
+      const mw = ctx.measureText(markerText).width;
+      ctx.restore();
+      const markerX = Math.max(
+        minLeftMarginEdge,
+        leftMarginRuleX - Math.max(24, mw + 10)
+      );
+      drawHandwrittenTextLine(
+        ctx,
+        markerText,
+        markerX,
+        baselineY,
+        template,
+        fontFamily,
+        penColor,
+        rng,
+        {
+          fontSizeScale: 0.94,
+          bold: true,
+          underline:
+            markerText === 'Ans.' ||
+            (markerText.startsWith('Q') && formatting.highlightHeadings === 'cyan'),
+          lineWidthPx: 50,
+          inkVariation,
+          foldY: getActiveFoldYForBaseline(foldProfile, baselineY),
+        }
+      );
+    }
 
     const foldY = getActiveFoldYForBaseline(foldProfile, baselineY);
     const prevLine = idx > 0 ? page.lines[idx - 1] : null;
@@ -1373,7 +1792,7 @@ function renderRawPageToContext(
         penColor,
         rng,
         {
-          fontSizeScale: 1.02,
+          fontSizeScale: 1.0,
           bold: true,
           lineWidthPx: geometry.printableWidthPx,
           lineSlopePx: layoutJitter.lineSlopePx,
@@ -1383,6 +1802,26 @@ function renderRawPageToContext(
         }
       );
     } else if (line.blockType === 'heading' || line.blockType === 'subheading') {
+      const headingScale = line.blockType === 'heading' ? 1.03 : 0.98;
+      const headingWeight = Math.min(700, template.fontWeight + 150);
+      if (line.highlightColor === 'cyan') {
+        ctx.save();
+        ctx.font = `${headingWeight} ${Math.round(
+          template.fontSize * headingScale
+        )}px ${fontFamily}`;
+        const measuredHiW =
+          ctx.measureText(line.text).width +
+          Math.max(0, line.text.replace(/\s/g, '').length * template.characterSpacing);
+        ctx.restore();
+        drawCyanHighlighterBand(
+          ctx,
+          x,
+          measuredHiW,
+          baselineY,
+          Math.round(template.fontSize * headingScale),
+          rng
+        );
+      }
       drawHandwrittenTextLine(
         ctx,
         line.text,
@@ -1393,7 +1832,7 @@ function renderRawPageToContext(
         penColor,
         rng,
         {
-          fontSizeScale: line.blockType === 'heading' ? 1.03 : 0.98,
+          fontSizeScale: headingScale,
           bold: true,
           underline: true,
           lineWidthPx: geometry.printableWidthPx,
@@ -1404,17 +1843,31 @@ function renderRawPageToContext(
         }
       );
     } else if (line.marker) {
-      drawHandwrittenTextLine(
-        ctx,
-        line.marker,
-        geometry.marginLeftPx + 4 + layoutJitter.startOffsetPx * 0.45,
-        baselineY,
-        template,
-        fontFamily,
-        penColor,
-        rng,
-        { bold: true, lineWidthPx: 40, inkVariation, foldY }
-      );
+      if (line.isCircledNumber) {
+        drawCircledNumberMarker(
+          ctx,
+          line.marker,
+          geometry.marginLeftPx + 11 + layoutJitter.startOffsetPx * 0.35,
+          baselineY,
+          template,
+          fontFamily,
+          penColor,
+          rng
+        );
+      } else {
+        drawHandwrittenTextLine(
+          ctx,
+          line.marker,
+          geometry.marginLeftPx + 4 + layoutJitter.startOffsetPx * 0.45,
+          baselineY,
+          template,
+          fontFamily,
+          penColor,
+          rng,
+          { bold: true, lineWidthPx: 40, inkVariation, foldY }
+        );
+      }
+
       drawHandwrittenTextLine(
         ctx,
         line.text,
@@ -1434,44 +1887,98 @@ function renderRawPageToContext(
           lineHeightPx: geometry.lineHeightPx,
         }
       );
-    } else if (line.isCode) {
-      ctx.save();
-      ctx.fillStyle = 'rgba(241, 245, 249, 0.42)';
-      ctx.fillRect(
-        geometry.marginLeftPx + 6,
-        baselineY - geometry.lineHeightPx + 7,
-        geometry.printableWidthPx - 12,
-        geometry.lineHeightPx
-      );
-      ctx.strokeStyle = penColor;
-      ctx.globalAlpha = 0.28;
-      ctx.lineWidth = 1.0;
-      strokeOrganicPenLine(
-        ctx,
-        geometry.marginLeftPx + 6,
-        baselineY - geometry.lineHeightPx + 7,
-        geometry.marginLeftPx + 6,
-        baselineY + 7,
-        rng
-      );
-      ctx.restore();
 
-      drawHandwrittenTextLine(
-        ctx,
-        line.text,
-        x,
-        baselineY,
-        template,
-        fontFamily,
-        penColor,
-        rng,
-        {
-          fontSizeScale: 0.78,
-          mono: true,
-          lineWidthPx: geometry.printableWidthPx,
-          inkVariation: false,
+      // Underline concise lead-in title before ':' or ' - ' if unedited line matches
+      if (
+        line.underlinePrefix &&
+        lineSegments.length === 1 &&
+        lineSegments[0].kind === 'text' &&
+        line.text.startsWith(line.underlinePrefix)
+      ) {
+        ctx.save();
+        ctx.font = `${template.fontWeight} ${template.fontSize}px ${fontFamily}`;
+        const prefixW =
+          ctx.measureText(line.underlinePrefix).width +
+          line.underlinePrefix.replace(/\s/g, '').length * template.characterSpacing;
+        ctx.strokeStyle = penColor;
+        ctx.globalAlpha = 0.56;
+        ctx.lineWidth = 0.95 * template.penThickness;
+        ctx.beginPath();
+        ctx.moveTo(x, baselineY + 3.5);
+        ctx.quadraticCurveTo(
+          x + prefixW * 0.5,
+          baselineY + 4.1,
+          x + prefixW,
+          baselineY + 3.4
+        );
+        ctx.stroke();
+        ctx.restore();
+      }
+    } else if (line.isCode) {
+      if (useHandwrittenCode) {
+        // Render code cleanly in the selected handwriting font preserving indentation
+        const leadCount = line.text.match(/^( +)/)?.[1].length ?? 0;
+        const codeText = line.text.trimStart();
+        const codeX = baseX + leadCount * 6.5 + (naturalMarginDrift ? (rng() - 0.5) * 2.5 : 0);
+        if (codeText) {
+          drawHandwrittenTextLine(
+            ctx,
+            codeText,
+            codeX,
+            baselineY,
+            template,
+            fontFamily,
+            penColor,
+            rng,
+            {
+              fontSizeScale: 0.93,
+              lineWidthPx: geometry.printableWidthPx - line.indentPx,
+              lineSlopePx: layoutJitter.lineSlopePx * 0.55,
+              waveAmpPx: layoutJitter.waveAmpPx * 0.65,
+              inkVariation,
+              foldY,
+            }
+          );
         }
-      );
+      } else {
+        ctx.save();
+        ctx.fillStyle = 'rgba(241, 245, 249, 0.42)';
+        ctx.fillRect(
+          geometry.marginLeftPx + 6,
+          baselineY - geometry.lineHeightPx + 7,
+          geometry.printableWidthPx - 12,
+          geometry.lineHeightPx
+        );
+        ctx.strokeStyle = penColor;
+        ctx.globalAlpha = 0.28;
+        ctx.lineWidth = 1.0;
+        strokeOrganicPenLine(
+          ctx,
+          geometry.marginLeftPx + 6,
+          baselineY - geometry.lineHeightPx + 7,
+          geometry.marginLeftPx + 6,
+          baselineY + 7,
+          rng
+        );
+        ctx.restore();
+
+        drawHandwrittenTextLine(
+          ctx,
+          line.text,
+          x,
+          baselineY,
+          template,
+          fontFamily,
+          penColor,
+          rng,
+          {
+            fontSizeScale: 0.78,
+            mono: true,
+            lineWidthPx: geometry.printableWidthPx,
+            inkVariation: false,
+          }
+        );
+      }
     } else if (line.isEquation) {
       drawHandwrittenTextLine(
         ctx,
@@ -1582,8 +2089,11 @@ function renderRawPageToContext(
     }
   }
 
-  // Page numbering
-  if (settings.pageNumberPosition !== 'none') {
+  // Page numbering (avoid colliding with top-right Page No. box if present)
+  if (
+    settings.pageNumberPosition !== 'none' &&
+    !(paper.hasTopRightPageBox && settings.pageNumberPosition === 'top-right')
+  ) {
     const label = `Page ${page.pageNumber} of ${totalPages}`;
     const footerY =
       geometry.heightPx - Math.max(14, Math.min(26, geometry.marginBottomPx * 0.68));
@@ -1715,9 +2225,15 @@ export class PageRenderCache {
       settings.showLeftMarginLine
     }|${settings.pageNumberPosition}|${settings.showHeader}:${
       settings.headerTitle
-    }|${settings.naturalMarginDrift ?? true}|${
+    }|${settings.studentName || ''}:${settings.rollNumber || ''}:${
+      settings.classSection || ''
+    }:${settings.headerDate || ''}|${settings.questionNumberPlacement || ''}:${
+      settings.questionNumberStyle || ''
+    }:${settings.includeAnswerLabel ?? ''}:${settings.highlightHeadings || ''}:${
+      settings.handwrittenCode ?? ''
+    }:${settings.circledNumbers ?? ''}|${settings.naturalMarginDrift ?? true}|${
       settings.humanMistakes ?? 'subtle'
-    }|${settings.paperWear ?? 'subtle'}|${settings.inkVariation ?? true}|${
+    }|${settings.paperWear ?? 'clean'}|${settings.inkVariation ?? true}|${
       settings.realismSeed ?? 1
     }|${f.preset}:${f.blurPx}:${f.contrast}:${f.brightness}:${f.warmth}:${
       f.lightingShadow

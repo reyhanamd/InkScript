@@ -39,6 +39,7 @@ import {
   createCanvasTextMeasurer,
   ensureTemplateFontLoaded,
 } from '@/lib/handwriting-renderer';
+import { resolveFormattingPreset } from '@/lib/handwriting-analysis';
 
 const WORKSPACE_STEPS = [
   { id: 1, label: 'Upload' },
@@ -155,9 +156,11 @@ function WorkspaceContent() {
       assignment.settings.handwritingTemplateId
     );
     const paper = getPaperTemplate(assignment.settings.paperTemplateId);
+    const formatting = resolveFormattingPreset(template, assignment.settings);
     const blocks = buildAssignmentBlocks(
       assignment.questions,
-      assignment.answers
+      assignment.answers,
+      formatting
     );
     const measureFn = createCanvasTextMeasurer(template);
     return evaluatePageFit(

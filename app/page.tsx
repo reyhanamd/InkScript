@@ -23,7 +23,7 @@ const STEPS = [
     number: '02.',
     title: 'Customize handwriting',
     description:
-      'Generate structured answers automatically or edit text directly. Choose from 22 handwriting styles, 22 paper templates, and an exact page count.',
+      'Generate structured answers automatically or edit text directly. Choose from 25 handwriting styles, 23 paper templates, and an exact page count.',
   },
   {
     number: '03.',
@@ -50,7 +50,7 @@ const FEATURES = [
     icon: PenTool,
     title: 'Multiple handwriting styles',
     description:
-      'Browse 22 authentic handwriting templates across 10 categories—from neat student print and compact notes to natural flowing cursive.',
+      'Browse 25 authentic handwriting templates across 10 categories—from reference-inspired student notes to natural flowing cursive.',
   },
   {
     icon: Layers,

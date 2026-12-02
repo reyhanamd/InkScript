@@ -16,6 +16,7 @@ import {
   ensureTemplateFontLoaded,
   renderPageToCanvas,
 } from '@/lib/handwriting-renderer';
+import { resolveFormattingPreset } from '@/lib/handwriting-analysis';
 import { AssignmentSettings, QuestionItem, AnswerItem } from '@/lib/types';
 
 interface HandwrittenSamplePreviewProps {
@@ -62,20 +63,22 @@ export default function HandwrittenSamplePreview({
       naturalMarginDrift: !compact,
       inkVariation: true,
       margins: compact
-        ? { top: 4, right: 12, bottom: 4, left: 18 }
+        ? { top: 4, right: 12, bottom: 4, left: 20 }
         : halfSheet
         ? { top: 8, right: 14, bottom: 8, left: 20 }
         : { top: 10, right: 14, bottom: 10, left: 22 },
-      headerSpaceMm: compact ? 4 : halfSheet ? 8 : 9,
-      footerSpaceMm: compact ? 4 : 7,
+      headerSpaceMm: compact ? 3 : halfSheet ? 8 : 9,
+      footerSpaceMm: compact ? 3 : 7,
     };
+
+    const formatting = resolveFormattingPreset(template, settings);
 
     const sampleQuestions: QuestionItem[] = compact
       ? [
           {
             id: 'preview-1',
             number: '1',
-            text: customText ? 'Sample' : 'Explain stack vs queue.',
+            text: 'Summarize modular program design and its key benefits.',
             selected: true,
             subquestions: [],
           },
@@ -97,12 +100,16 @@ export default function HandwrittenSamplePreview({
           },
         ];
 
+    const bodySample = customText?.trim()
+      ? customText.trim()
+      : template.previewSample;
+
     const sampleAnswers: Record<string, AnswerItem> = compact
       ? {
           'preview-1': {
             questionId: 'preview-1',
-            content: customText || template.previewSample,
-            wordCount: 20,
+            content: `### Key Overview\n${bodySample}\n1. Clarity - Separates logic into readable units.\n2. Reuse - Allows functions to be shared cleanly.`,
+            wordCount: 32,
             estimatedPages: 1,
             editedByUser: false,
             generatedAt: '',
@@ -111,7 +118,7 @@ export default function HandwrittenSamplePreview({
       : {
           'preview-1': {
             questionId: 'preview-1',
-            content: `A stack follows LIFO (Last In, First Out) order, where push and pop happen at the top.\n- Example: Browser back history and call stacks.\n\nA queue follows FIFO (First In, First Out) order, adding at the rear and removing from the front.\n- Example: Print job spooling and task scheduling.`,
+            content: `### Stack vs Queue\nA stack follows LIFO (Last In, First Out) order, where push and pop happen at the top.\n1. Stack Example - Browser back history and function call stacks.\n2. Queue Example - Print job spooling and CPU scheduling.`,
             wordCount: 52,
             estimatedPages: 1,
             editedByUser: false,
@@ -119,7 +126,7 @@ export default function HandwrittenSamplePreview({
           },
           'preview-2': {
             questionId: 'preview-2',
-            content: `Binary search divides a sorted array in half at every comparison:\n$$T(n) = O(log n)$$\nIt checks the middle element and discards half the search space each step.`,
+            content: `### Binary Search Complexity\nBinary search divides a sorted array in half at every comparison:\n$$T(n) = O(log n)$$\nIt checks the middle element and discards half the search space each step.`,
             wordCount: 30,
             estimatedPages: 1,
             editedByUser: false,
@@ -127,22 +134,27 @@ export default function HandwrittenSamplePreview({
           },
         };
 
-    const blocks = compact
-      ? [
-          {
-            type: 'paragraph' as const,
-            questionId: 'preview-1',
-            text: customText || template.previewSample,
-          },
-        ]
-      : buildAssignmentBlocks(sampleQuestions, sampleAnswers);
+    const blocks = buildAssignmentBlocks(
+      sampleQuestions,
+      sampleAnswers,
+      formatting
+    );
 
     const geometry = getPageGeometry(settings, paper, template);
     if (compact) {
-      geometry.heightPx = 190;
-      geometry.printableHeightPx = 160;
+      geometry.heightPx = 310;
+      geometry.headerPx = paper.hasTopicDateBox ? 46 : paper.hasTopRightPageBox ? 40 : 8;
+      geometry.footerPx = 8;
+      geometry.printableHeightPx = Math.max(
+        210,
+        geometry.heightPx -
+          geometry.marginTopPx -
+          geometry.marginBottomPx -
+          geometry.headerPx -
+          geometry.footerPx
+      );
       geometry.linesPerPage = Math.max(
-        3,
+        7,
         Math.floor(geometry.printableHeightPx / geometry.lineHeightPx)
       );
     } else if (halfSheet) {
