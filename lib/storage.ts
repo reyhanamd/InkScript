@@ -117,8 +117,56 @@ export function saveAssignmentRecord(record: AssignmentRecord): void {
   } else {
     list.unshift(updated);
   }
-  localStorage.setItem(ASSIGNMENTS_KEY, JSON.stringify(list));
-  localStorage.setItem(ACTIVE_ID_KEY, record.id);
+  try {
+    localStorage.setItem(ASSIGNMENTS_KEY, JSON.stringify(list));
+  } catch {
+    // Strip heavy preview data URLs from older non-active assignments first if quota is tight
+    const trimmedList = list.map((item) => {
+      if (item.id === record.id) return item;
+      const clone = item.settings?.clonedHandwriting;
+      if (!clone) return item;
+      return {
+        ...item,
+        settings: {
+          ...item.settings,
+          clonedHandwriting: {
+            ...clone,
+            sourcePreviewDataUrl: undefined,
+            cleanedPageDataUrl: '',
+          },
+        },
+      };
+    });
+    try {
+      localStorage.setItem(ASSIGNMENTS_KEY, JSON.stringify(trimmedList));
+    } catch {
+      // Fallback: strip source preview from active item while preserving cleaned page or metadata
+      const compactActive = trimmedList.map((item) =>
+        item.id === record.id && item.settings?.clonedHandwriting
+          ? {
+              ...item,
+              settings: {
+                ...item.settings,
+                clonedHandwriting: {
+                  ...item.settings.clonedHandwriting,
+                  sourcePreviewDataUrl: undefined,
+                },
+              },
+            }
+          : item
+      );
+      try {
+        localStorage.setItem(ASSIGNMENTS_KEY, JSON.stringify(compactActive));
+      } catch {
+        // Ignore storage overflow so UI never crashes
+      }
+    }
+  }
+  try {
+    localStorage.setItem(ACTIVE_ID_KEY, record.id);
+  } catch {
+    // Ignore storage overflow
+  }
 }
 
 export function getAssignmentById(id: string): AssignmentRecord | null {

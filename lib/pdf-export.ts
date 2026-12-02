@@ -88,8 +88,13 @@ export async function downloadSinglePagePng(
       .trim()
       .replace(/[^a-zA-Z0-9\-_ ]+/g, '')
       .replace(/\s+/g, '_') || 'Assignment';
+  const startNum =
+    typeof settings.startPageNumber === 'number' && settings.startPageNumber > 0
+      ? Math.floor(settings.startPageNumber)
+      : 1;
+  const displayNum = startNum + (page.pageNumber - 1);
   a.href = url;
-  a.download = `${safeName}_Page_${page.pageNumber}.png`;
+  a.download = `${safeName}_Page_${displayNum}.png`;
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);

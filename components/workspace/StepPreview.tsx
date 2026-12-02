@@ -16,6 +16,7 @@ import {
   Edit3,
   AlertTriangle,
   RefreshCw,
+  FilePlus2,
 } from 'lucide-react';
 import {
   AnswerItem,
@@ -23,10 +24,12 @@ import {
   HumanMistakesMode,
   PageFilterPreset,
   PageFittingResult,
+  PageNumberPosition,
   PaperWearMode,
   PdfFormationMode,
   QuestionItem,
 } from '@/lib/types';
+import { getDisplayPageNumberInfo } from '@/lib/page-numbering';
 import {
   HANDWRITING_TEMPLATES,
   PAPER_TEMPLATES,
@@ -50,6 +53,7 @@ import {
   exportAssignmentToPdf,
   printAssignmentPages,
 } from '@/lib/pdf-export';
+import HandwritingClonePanel from '@/components/HandwritingClonePanel';
 
 interface StepPreviewProps {
   title: string;
@@ -59,10 +63,12 @@ interface StepPreviewProps {
   pages: PagePlan[];
   geometry: PageGeometry;
   fitResult: PageFittingResult;
+  onTitleChange?: (nextTitle: string) => void;
   onSettingsChange: (next: AssignmentSettings) => void;
   onAnswerUpdate: (questionId: string, content: string) => void;
   onSaveAssignment: () => void;
   onBack: () => void;
+  onGenerateNewAssignment?: () => void;
 }
 
 export default function StepPreview({
@@ -73,11 +79,20 @@ export default function StepPreview({
   pages,
   geometry,
   fitResult,
+  onTitleChange,
   onSettingsChange,
   onAnswerUpdate,
   onSaveAssignment,
   onBack,
+  onGenerateNewAssignment,
 }: StepPreviewProps) {
+  const [lastVisiblePagePos, setLastVisiblePagePos] = useState<
+    Exclude<PageNumberPosition, 'none'>
+  >(
+    settings.pageNumberPosition !== 'none'
+      ? settings.pageNumberPosition
+      : 'bottom-right'
+  );
   const [currentPageIdx, setCurrentPageIdx] = useState(0);
   const [zoom, setZoom] = useState(0.85);
   const [exportProgress, setExportProgress] = useState<string | null>(null);
@@ -250,12 +265,19 @@ export default function StepPreview({
             {pages.map((p, idx) => {
               const active = idx === safeIdx;
               const thumb = thumbnails[p.pageNumber];
+              const pInfo = getDisplayPageNumberInfo(
+                p.pageNumber,
+                pages.length,
+                settings
+              );
               return (
                 <button
                   key={p.pageNumber}
                   type="button"
                   onClick={() => setCurrentPageIdx(idx)}
-                  aria-label={`View page ${p.pageNumber}`}
+                  aria-label={`View sheet ${idx + 1}${
+                    pInfo.visible ? ` (Page ${pInfo.displayPageNumber})` : ''
+                  }`}
                   className={`flex shrink-0 flex-col items-center rounded-lg p-1.5 transition-colors ${
                     active ? 'bg-indigo-50/70' : 'hover:bg-[#F8FAFC]'
                   }`}
@@ -264,14 +286,14 @@ export default function StepPreview({
                     // eslint-disable-next-line @next/next/no-img-element
                     <img
                       src={thumb}
-                      alt={`Page ${p.pageNumber} thumbnail`}
+                      alt={`Page ${pInfo.displayPageNumber} thumbnail`}
                       className={`h-24 w-16 rounded border object-cover lg:h-auto lg:w-full ${
                         active ? 'border-[#4F46E5]' : 'border-[#E2E8F0]'
                       }`}
                     />
                   ) : (
                     <div className="flex h-24 w-16 items-center justify-center rounded border border-[#E2E8F0] bg-[#F8FAFC] text-xs text-[#64748B] lg:h-32 lg:w-full">
-                      {p.pageNumber}
+                      {pInfo.visible ? pInfo.displayPageNumber : idx + 1}
                     </div>
                   )}
                   <span
@@ -279,7 +301,9 @@ export default function StepPreview({
                       active ? 'text-[#4F46E5]' : 'text-[#64748B]'
                     }`}
                   >
-                    Page {p.pageNumber}
+                    {pInfo.visible
+                      ? `Page ${pInfo.displayPageNumber}`
+                      : `Sheet ${idx + 1}`}
                   </span>
                 </button>
               );
@@ -301,7 +325,16 @@ export default function StepPreview({
                 <ChevronLeft className="h-4 w-4" />
               </button>
               <span className="px-2 text-xs font-medium text-[#172033] tabular-nums">
-                Page {safeIdx + 1} of {pages.length}
+                {(() => {
+                  const currentInfo = getDisplayPageNumberInfo(
+                    safeIdx + 1,
+                    pages.length,
+                    settings
+                  );
+                  return currentInfo.visible
+                    ? `Page ${currentInfo.displayPageNumber} of ${currentInfo.displayTotalPages}`
+                    : `Sheet ${safeIdx + 1} of ${pages.length} · No page #`;
+                })()}
               </span>
               <button
                 type="button"
@@ -550,6 +583,296 @@ export default function StepPreview({
                   className="mt-1.5 w-full accent-[#4F46E5]"
                 />
               </div>
+            </div>
+
+            {/* Assignment Name & Header Customization (Keep / Remove + Edit Title & Details) */}
+            <div className="border-t border-[#E2E8F0] pt-3 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-medium text-[#64748B]">
+                  Assignment header &amp; title
+                </span>
+                <div className="inline-flex items-center gap-1 rounded-lg bg-[#F1F5F9] p-0.5">
+                  <button
+                    type="button"
+                    aria-pressed={settings.showHeader}
+                    onClick={() =>
+                      onSettingsChange({
+                        ...settings,
+                        showHeader: true,
+                      })
+                    }
+                    className={`rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                      settings.showHeader
+                        ? 'bg-white text-[#172033] shadow-sm'
+                        : 'text-[#64748B] hover:text-[#172033]'
+                    }`}
+                  >
+                    Keep
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={!settings.showHeader}
+                    onClick={() =>
+                      onSettingsChange({
+                        ...settings,
+                        showHeader: false,
+                      })
+                    }
+                    className={`rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                      !settings.showHeader
+                        ? 'bg-white text-[#172033] shadow-sm'
+                        : 'text-[#64748B] hover:text-[#172033]'
+                    }`}
+                  >
+                    Remove
+                  </button>
+                </div>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="preview-assignment-name"
+                  className="block text-[11px] font-medium text-[#64748B]"
+                >
+                  Assignment name
+                </label>
+                <input
+                  id="preview-assignment-name"
+                  type="text"
+                  disabled={!settings.showHeader}
+                  value={settings.headerTitle ?? title}
+                  onChange={(e) => {
+                    const nextVal = e.target.value;
+                    if (onTitleChange) {
+                      onTitleChange(nextVal);
+                    } else {
+                      onSettingsChange({
+                        ...settings,
+                        headerTitle: nextVal,
+                      });
+                    }
+                  }}
+                  placeholder="Enter assignment name..."
+                  className="mt-1 w-full rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs text-[#172033] disabled:bg-[#F8FAFC] disabled:text-[#94A3B8]"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label
+                    htmlFor="preview-student-name"
+                    className="block text-[11px] font-medium text-[#64748B]"
+                  >
+                    Student name
+                  </label>
+                  <input
+                    id="preview-student-name"
+                    type="text"
+                    value={settings.studentName || ''}
+                    onChange={(e) =>
+                      onSettingsChange({
+                        ...settings,
+                        studentName: e.target.value,
+                      })
+                    }
+                    placeholder="Optional"
+                    className="mt-1 w-full rounded-lg border border-[#E2E8F0] bg-white px-2 py-1.5 text-xs text-[#172033]"
+                  />
+                </div>
+                <div>
+                  <label
+                    htmlFor="preview-roll-number"
+                    className="block text-[11px] font-medium text-[#64748B]"
+                  >
+                    Roll / ID
+                  </label>
+                  <input
+                    id="preview-roll-number"
+                    type="text"
+                    value={settings.rollNumber || ''}
+                    onChange={(e) =>
+                      onSettingsChange({
+                        ...settings,
+                        rollNumber: e.target.value,
+                      })
+                    }
+                    placeholder="Optional"
+                    className="mt-1 w-full rounded-lg border border-[#E2E8F0] bg-white px-2 py-1.5 text-xs text-[#172033]"
+                  />
+                </div>
+                <div>
+                  <label
+                    htmlFor="preview-class-section"
+                    className="block text-[11px] font-medium text-[#64748B]"
+                  >
+                    Class / section
+                  </label>
+                  <input
+                    id="preview-class-section"
+                    type="text"
+                    value={settings.classSection || ''}
+                    onChange={(e) =>
+                      onSettingsChange({
+                        ...settings,
+                        classSection: e.target.value,
+                      })
+                    }
+                    placeholder="Optional"
+                    className="mt-1 w-full rounded-lg border border-[#E2E8F0] bg-white px-2 py-1.5 text-xs text-[#172033]"
+                  />
+                </div>
+                <div>
+                  <label
+                    htmlFor="preview-header-date"
+                    className="block text-[11px] font-medium text-[#64748B]"
+                  >
+                    Date
+                  </label>
+                  <input
+                    id="preview-header-date"
+                    type="text"
+                    value={settings.headerDate || ''}
+                    onChange={(e) =>
+                      onSettingsChange({
+                        ...settings,
+                        headerDate: e.target.value,
+                      })
+                    }
+                    placeholder="02/12/2026"
+                    className="mt-1 w-full rounded-lg border border-[#E2E8F0] bg-white px-2 py-1.5 text-xs text-[#172033]"
+                  />
+                </div>
+              </div>
+
+              <label className="inline-flex items-center gap-2 text-xs text-[#172033] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={settings.showLeftMarginLine}
+                  onChange={(e) =>
+                    onSettingsChange({
+                      ...settings,
+                      showLeftMarginLine: e.target.checked,
+                    })
+                  }
+                  className="rounded border-[#CBD5E1] text-[#4F46E5]"
+                />
+                <span>Show left vertical margin line</span>
+              </label>
+            </div>
+
+            <div className="border-t border-[#E2E8F0] pt-3">
+              <HandwritingClonePanel
+                settings={settings}
+                onSettingsChange={onSettingsChange}
+                compact
+              />
+            </div>
+
+            {/* Page Number Keep/Remove & Starting Page # */}
+            <div className="border-t border-[#E2E8F0] pt-3 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-medium text-[#64748B]">
+                  Page numbers
+                </span>
+                <div className="inline-flex items-center gap-1 rounded-lg bg-[#F1F5F9] p-0.5">
+                  <button
+                    type="button"
+                    aria-pressed={settings.pageNumberPosition !== 'none'}
+                    onClick={() =>
+                      onSettingsChange({
+                        ...settings,
+                        pageNumberPosition:
+                          settings.pageNumberPosition === 'none'
+                            ? lastVisiblePagePos
+                            : settings.pageNumberPosition,
+                      })
+                    }
+                    className={`rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                      settings.pageNumberPosition !== 'none'
+                        ? 'bg-white text-[#172033] shadow-sm'
+                        : 'text-[#64748B] hover:text-[#172033]'
+                    }`}
+                  >
+                    Keep
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={settings.pageNumberPosition === 'none'}
+                    onClick={() => {
+                      if (settings.pageNumberPosition !== 'none') {
+                        setLastVisiblePagePos(settings.pageNumberPosition);
+                      }
+                      onSettingsChange({
+                        ...settings,
+                        pageNumberPosition: 'none',
+                      });
+                    }}
+                    className={`rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                      settings.pageNumberPosition === 'none'
+                        ? 'bg-white text-[#172033] shadow-sm'
+                        : 'text-[#64748B] hover:text-[#172033]'
+                    }`}
+                  >
+                    Remove
+                  </button>
+                </div>
+              </div>
+
+              {settings.pageNumberPosition !== 'none' && (
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div>
+                    <label
+                      htmlFor="preview-page-num-pos"
+                      className="block text-[11px] font-medium text-[#64748B]"
+                    >
+                      Position
+                    </label>
+                    <select
+                      id="preview-page-num-pos"
+                      value={settings.pageNumberPosition}
+                      onChange={(e) => {
+                        const pos = e.target.value as PageNumberPosition;
+                        if (pos !== 'none') setLastVisiblePagePos(pos);
+                        onSettingsChange({
+                          ...settings,
+                          pageNumberPosition: pos,
+                        });
+                      }}
+                      className="mt-1 w-full rounded-lg border border-[#E2E8F0] bg-white px-2 py-1.5 text-xs text-[#172033]"
+                    >
+                      <option value="bottom-right">Bottom right</option>
+                      <option value="bottom-center">Bottom center</option>
+                      <option value="top-right">Top right</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="preview-start-page-num"
+                      className="block text-[11px] font-medium text-[#64748B]"
+                    >
+                      Start at page #
+                    </label>
+                    <input
+                      id="preview-start-page-num"
+                      type="number"
+                      min={1}
+                      max={9999}
+                      value={settings.startPageNumber ?? 1}
+                      onChange={(e) =>
+                        onSettingsChange({
+                          ...settings,
+                          startPageNumber: Math.max(
+                            1,
+                            Math.min(9999, parseInt(e.target.value, 10) || 1)
+                          ),
+                        })
+                      }
+                      className="mt-1 w-full rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs text-[#172033] tabular-nums"
+                    />
+                  </div>
+                </div>
+              )}
             </div>
 
             <div className="grid grid-cols-2 gap-2.5 pt-1">
@@ -945,13 +1268,26 @@ export default function StepPreview({
               </button>
             </div>
 
-            <button
-              type="button"
-              onClick={onBack}
-              className="w-full py-2 text-center text-xs font-medium text-[#64748B] hover:text-[#172033] hover:underline"
-            >
-              Back to Handwriting Settings
-            </button>
+            <div className="space-y-2 pt-2 border-t border-[#E2E8F0]">
+              {onGenerateNewAssignment && (
+                <button
+                  type="button"
+                  onClick={onGenerateNewAssignment}
+                  className="inline-flex w-full items-center justify-center gap-2 rounded-lg border border-[#4F46E5]/30 bg-indigo-50/50 px-4 py-2.5 text-xs font-semibold text-[#4F46E5] hover:bg-indigo-50 transition-colors"
+                >
+                  <FilePlus2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Generate new assignment</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={onBack}
+                className="w-full py-2 text-center text-xs font-medium text-[#64748B] hover:text-[#172033] hover:underline"
+              >
+                Back to Handwriting Settings
+              </button>
+            </div>
           </div>
         </aside>
       </div>

@@ -123,36 +123,51 @@ export function getPageGeometry(
       ? 6
       : Math.max(16, Math.round(settings.footerSpaceMm * PX_PER_MM_96DPI));
 
+  const clone = settings.clonedHandwriting;
+  const useExactClonedPage = Boolean(
+    clone?.enabled && clone.renderMode === 'exact-page' && clone.cleanedPageDataUrl
+  );
+
+  const effectiveMarginTopPx = useExactClonedPage
+    ? Math.max(24, Math.round((clone!.firstRuleYRatio || 0.115) * heightPx))
+    : marginTopPx;
+  const effectiveHeaderPx = useExactClonedPage ? 0 : headerPx;
+  const effectiveMarginLeftPx = useExactClonedPage
+    ? Math.max(44, Math.round((clone!.leftMarginRatio || 0.135) * widthPx))
+    : marginLeftPx;
+
   const effectiveSpacingMult =
     lineSpacingOverride ??
     settings.lineSpacingMultiplier * template.lineSpacing;
-  const lineHeightPx = Math.max(
-    18,
-    Math.round(paper.lineSpacingPx * Math.max(0.82, Math.min(1.35, effectiveSpacingMult)))
-  );
+  const baseLineHeightPx = useExactClonedPage
+    ? Math.max(18, Math.round((clone!.lineSpacingRatio || 0.032) * heightPx))
+    : Math.max(
+        18,
+        Math.round(paper.lineSpacingPx * Math.max(0.82, Math.min(1.35, effectiveSpacingMult)))
+      );
 
-  const printableWidthPx = Math.max(180, widthPx - marginLeftPx - marginRightPx);
+  const printableWidthPx = Math.max(180, widthPx - effectiveMarginLeftPx - marginRightPx);
   const printableHeightPx = Math.max(
     180,
-    heightPx - marginTopPx - marginBottomPx - headerPx - footerPx
+    heightPx - effectiveMarginTopPx - marginBottomPx - effectiveHeaderPx - footerPx
   );
 
-  const linesPerPage = Math.max(6, Math.floor(printableHeightPx / lineHeightPx));
+  const linesPerPage = Math.max(6, Math.floor(printableHeightPx / baseLineHeightPx));
 
   return {
     widthMm,
     heightMm,
     widthPx,
     heightPx,
-    marginTopPx,
+    marginTopPx: effectiveMarginTopPx,
     marginRightPx,
     marginBottomPx,
-    marginLeftPx,
-    headerPx,
+    marginLeftPx: effectiveMarginLeftPx,
+    headerPx: effectiveHeaderPx,
     footerPx,
     printableWidthPx,
     printableHeightPx,
-    lineHeightPx,
+    lineHeightPx: baseLineHeightPx,
     linesPerPage,
   };
 }

@@ -1,10 +1,12 @@
 import { SUPPORTED_NVIDIA_MODELS } from './templates';
 import {
   buildFallbackModelChain,
+  buildVisionModelChain,
   createThinkTagStreamFilter,
   isModelRetiredOrMissingError,
   stripThinkingTags,
 } from './model-selection';
+import { VisionCloneStyleHints } from './handwriting-clone';
 import {
   AiArrangedRawPayload,
   ArrangedDocumentResult,
@@ -815,3 +817,334 @@ export async function analyzeAndArrangeDocument(params: {
 
   return { ok: true, result: normalized };
 }
+
+export async function restyleHandwrittenNotes(params: {
+  apiKey: string;
+  model?: string;
+  rawText: string;
+  fileName?: string;
+  mode?: 'clean-structure' | 'exact-preserve';
+}): Promise<
+  | { ok: true; text: string; modelUsed: string }
+  | { ok: false; error: NvidiaErrorResult }
+> {
+  const trimmed = params.rawText.trim();
+  if (!trimmed) {
+    return {
+      ok: false,
+      error: { status: 400, message: 'No handwritten text was provided.' },
+    };
+  }
+
+  const mode = params.mode ?? 'clean-structure';
+  const systemPrompt =
+    mode === 'exact-preserve'
+      ? [
+          'You transcribe and restore scanned handwritten student assignment text so it can be rewritten neatly on fresh notebook paper.',
+          'Rules:',
+          '- Preserve the student’s original wording, questions, answers, definitions, code, and formulas faithfully.',
+          '- Fix ONLY obvious OCR typos, split hyphenated words, broken line wraps, and stray scan artifacts.',
+          '- Remove page scan markers like "--- Page 1 ---" or "Page 2 of 4".',
+          '- Preserve Q1. / 1) question prefixes and Ans. prefixes cleanly.',
+          '- Return ONLY the clean restored assignment text in clean Markdown (no commentary or preface).',
+        ].join('\n')
+      : [
+          'You transcribe and neatly organize scanned handwritten student assignment text so it can be rewritten cleanly on fresh notebook paper.',
+          'Rules:',
+          '- Keep all original questions, concepts, student arguments, examples, formulas, and code blocks faithful to the uploaded work—do NOT invent unrelated new questions.',
+          '- Fix OCR spelling/character errors, broken line wraps, and messy spacing.',
+          '- Remove scan artifacts like "--- Page 1 ---" or footer "Page 1 of 3".',
+          '- Format cleanly using Markdown: keep "Q1. ...", "Ans.", concise "### Heading" lines, bullet lists ("- "), numbered steps ("1. "), and fenced code blocks if code is present.',
+          '- Return ONLY the clean assignment Markdown (no intro/outro explanation).',
+        ].join('\n');
+
+  const userPrompt = `Source file: ${
+    params.fileName || 'Uploaded handwritten assignment'
+  }\n\nExtracted handwritten text:\n"""\n${trimmed.slice(0, 14000)}\n"""`;
+
+  const res = await callChatCompletionWithFallback({
+    apiKey: params.apiKey,
+    preferredModel: params.model || SUPPORTED_NVIDIA_MODELS[0].id,
+    messages: [
+      { role: 'system', content: systemPrompt },
+      { role: 'user', content: userPrompt },
+    ],
+    temperature: 0.15,
+    maxTokens: 3200,
+    timeoutMs: 18000,
+  });
+
+  if (!res.ok) return res;
+  const cleaned = formatAnswer(res.content)
+    .replace(/^```(?:markdown|md|text)?\s*\n?/i, '')
+    .replace(/\n?```\s*$/i, '')
+    .trim();
+
+  if (!cleaned) {
+    return {
+      ok: false,
+      error: { status: 502, message: 'AI returned empty formatted notes.' },
+    };
+  }
+  return { ok: true, text: cleaned, modelUsed: res.modelUsed };
+}
+
+type VisionContentPart =
+  | { type: 'text'; text: string }
+  | { type: 'image_url'; image_url: { url: string } };
+
+async function callVisionCompletionWithFallback(params: {
+  apiKey: string;
+  messages: Array<{ role: 'system' | 'user'; content: string | VisionContentPart[] }>;
+  temperature: number;
+  maxTokens: number;
+  timeoutMs: number;
+}): Promise<
+  | { ok: true; content: string; modelUsed: string }
+  | { ok: false; error: NvidiaErrorResult }
+> {
+  const candidates = buildVisionModelChain(getActiveUnhealthySet());
+  let lastError: NvidiaErrorResult = {
+    status: 502,
+    message: 'Could not reach Vision AI service.',
+  };
+
+  for (const modelId of candidates) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), params.timeoutMs);
+
+    try {
+      const response = await fetch(`${NVIDIA_API_BASE}/chat/completions`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${params.apiKey.trim()}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          model: modelId,
+          messages: params.messages,
+          temperature: params.temperature,
+          max_tokens: params.maxTokens,
+        }),
+        signal: controller.signal,
+      });
+
+      if (!response.ok) {
+        const errBody = await response.text().catch(() => '');
+        if (response.status === 401 || response.status === 403) {
+          return { ok: false, error: mapNvidiaHttpError(response.status, errBody) };
+        }
+        markModelUnhealthy(modelId);
+        lastError = mapNvidiaHttpError(response.status, errBody);
+        continue;
+      }
+
+      const data = await response.json();
+      const rawText = data?.choices?.[0]?.message?.content;
+      const cleaned = typeof rawText === 'string' ? formatAnswer(rawText) : '';
+      if (!cleaned) {
+        markModelUnhealthy(modelId);
+        lastError = {
+          status: 502,
+          message: 'Vision model returned an empty response.',
+        };
+        continue;
+      }
+
+      markModelHealthy(modelId);
+      return { ok: true, content: cleaned, modelUsed: modelId };
+    } catch (err) {
+      markModelUnhealthy(modelId);
+      if (err instanceof Error && err.name === 'AbortError') {
+        lastError = { status: 504, message: 'Vision model request timed out.' };
+      } else {
+        lastError = { status: 502, message: 'Network error calling Vision model.' };
+      }
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  return { ok: false, error: lastError };
+}
+
+export async function readImageWithVisionAI(params: {
+  apiKey: string;
+  imageDataUrl: string;
+  purpose: 'questions' | 'handwritten-notes';
+  fileName?: string;
+}): Promise<
+  | { ok: true; text: string; modelUsed: string }
+  | { ok: false; error: NvidiaErrorResult }
+> {
+  const systemPrompt =
+    params.purpose === 'handwritten-notes'
+      ? [
+          'You transcribe handwritten student assignments and notebook pages accurately.',
+          'Read EVERY line faithfully: preserve Q1. / 1) question numbers, Ans. prefixes, headings (### Heading), bullet points (-), numbered points (1.), equations, tables, and code blocks.',
+          'Ignore decorative page borders, spiral holes, or watermarks. Fix broken line wraps cleanly without changing the student’s content.',
+          'Return ONLY the transcribed text in clean Markdown (no commentary).',
+        ].join('\n')
+      : [
+          'You transcribe academic assignment sheets, exam question papers, and handwritten prompts from images with high accuracy.',
+          'Extract ALL visible questions, subquestions ((a), (b), (i), etc.), marks (e.g. [5 marks]), shared instructions, equations, tables, or code snippets.',
+          'Keep exact question numbering and structure clearly so a parser can separate every question accurately.',
+          'Return ONLY the extracted text from the image (no intro or extra commentary).',
+        ].join('\n');
+
+  const res = await callVisionCompletionWithFallback({
+    apiKey: params.apiKey,
+    messages: [
+      { role: 'system', content: systemPrompt },
+      {
+        role: 'user',
+        content: [
+          {
+            type: 'text',
+            text: `Transcribe all text, questions, formulas, and notes clearly from this image (${
+              params.fileName || 'uploaded-image.png'
+            }).`,
+          },
+          {
+            type: 'image_url',
+            image_url: { url: params.imageDataUrl },
+          },
+        ],
+      },
+    ],
+    temperature: 0.1,
+    maxTokens: 2800,
+    timeoutMs: 24000,
+  });
+
+  if (!res.ok) return res;
+  const cleaned = res.content
+    .replace(/^```(?:markdown|md|text)?\s*\n?/i, '')
+    .replace(/\n?```\s*$/i, '')
+    .trim();
+
+  return cleaned
+    ? { ok: true, text: cleaned, modelUsed: res.modelUsed }
+    : {
+        ok: false,
+        error: { status: 422, message: 'No readable text found in image.' },
+      };
+}
+
+export async function analyzeHandwritingCloneWithVisionAI(params: {
+  apiKey: string;
+  imageDataUrl: string;
+}): Promise<
+  | { ok: true; hints: VisionCloneStyleHints; modelUsed: string }
+  | { ok: false; error: NvidiaErrorResult }
+> {
+  const allowedTemplates = [
+    'fine-cursive-assignment',
+    'spacious-student',
+    'neat-blue-notes',
+    'neat-student',
+    'natural-print',
+    'natural-cursive',
+    'compact-notes',
+    'bold-study',
+    'casual-slanted',
+    'rounded-smooth',
+  ];
+
+  const systemPrompt = [
+    'You analyze handwritten notebook page images to extract precise handwriting style parameters.',
+    'Do not output commentary or reasoning. Return ONLY a single compact valid JSON object matching this schema:',
+    '{',
+    `  "baseTemplateId": "One of: ${allowedTemplates.join(', ')}",`,
+    '  "slantDegrees": -2.0,',
+    '  "fontSizePx": 19,',
+    '  "penThickness": 1.0,',
+    '  "characterSpacing": 0.0,',
+    '  "writingDensity": "compact | medium | spacious",',
+    '  "inkHex": "#1E3A8A",',
+    '  "questionNumberStyle": "Q1. | 1)",',
+    '  "includeAnswerLabel": false,',
+    '  "highlightHeadings": "none | cyan",',
+    '  "summary": "Short 1-sentence description of ink, slant, density, and notebook formatting"',
+    '}',
+  ].join('\n');
+
+  const res = await callVisionCompletionWithFallback({
+    apiKey: params.apiKey,
+    messages: [
+      { role: 'system', content: systemPrompt },
+      {
+        role: 'user',
+        content: [
+          {
+            type: 'text',
+            text: 'Analyze this handwriting & notebook sample image and return ONLY the compact JSON.',
+          },
+          {
+            type: 'image_url',
+            image_url: { url: params.imageDataUrl },
+          },
+        ],
+      },
+    ],
+    temperature: 0.1,
+    maxTokens: 1600,
+    timeoutMs: 12000,
+  });
+
+  if (!res.ok) return res;
+
+  const parsed = extractJsonObject(res.content) as Record<string, unknown> | null;
+  if (!parsed) {
+    return {
+      ok: false,
+      error: { status: 422, message: 'Could not parse style JSON.' },
+    };
+  }
+
+  const baseTpl =
+    typeof parsed.baseTemplateId === 'string' &&
+    allowedTemplates.includes(parsed.baseTemplateId.trim())
+      ? parsed.baseTemplateId.trim()
+      : 'fine-cursive-assignment';
+
+  const hints: VisionCloneStyleHints = {
+    baseTemplateId: baseTpl,
+    slantDegrees:
+      typeof parsed.slantDegrees === 'number' ? parsed.slantDegrees : undefined,
+    fontSizePx:
+      typeof parsed.fontSizePx === 'number' ? parsed.fontSizePx : undefined,
+    penThickness:
+      typeof parsed.penThickness === 'number' ? parsed.penThickness : undefined,
+    characterSpacing:
+      typeof parsed.characterSpacing === 'number'
+        ? parsed.characterSpacing
+        : undefined,
+    writingDensity:
+      parsed.writingDensity === 'compact' ||
+      parsed.writingDensity === 'spacious' ||
+      parsed.writingDensity === 'medium'
+        ? parsed.writingDensity
+        : undefined,
+    inkHex:
+      typeof parsed.inkHex === 'string' && /^#[0-9A-Fa-f]{6}$/.test(parsed.inkHex.trim())
+        ? parsed.inkHex.trim()
+        : undefined,
+    questionNumberStyle:
+      parsed.questionNumberStyle === '1)' || parsed.questionNumberStyle === 'Q1.'
+        ? parsed.questionNumberStyle
+        : undefined,
+    includeAnswerLabel:
+      typeof parsed.includeAnswerLabel === 'boolean'
+        ? parsed.includeAnswerLabel
+        : undefined,
+    highlightHeadings:
+      parsed.highlightHeadings === 'cyan' || parsed.highlightHeadings === 'none'
+        ? parsed.highlightHeadings
+        : undefined,
+    summary: typeof parsed.summary === 'string' ? parsed.summary.trim() : undefined,
+  };
+
+  return { ok: true, hints, modelUsed: res.modelUsed };
+}
+

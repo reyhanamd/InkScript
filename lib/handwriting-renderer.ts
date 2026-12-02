@@ -16,6 +16,33 @@ import {
   resolvePageFilterSettings,
 } from './handwriting-realism';
 import { resolveFormattingPreset } from './handwriting-analysis';
+import { resolveClonedTemplates } from './handwriting-clone';
+import { getDisplayPageNumberInfo } from './page-numbering';
+
+const cloneImageCache = new Map<string, HTMLImageElement>();
+
+async function loadCloneBackgroundImage(
+  dataUrl?: string
+): Promise<HTMLImageElement | null> {
+  if (!dataUrl || typeof Image === 'undefined') return null;
+  const cached = cloneImageCache.get(dataUrl);
+  if (cached && cached.complete && cached.naturalWidth > 0) {
+    return cached;
+  }
+  return new Promise<HTMLImageElement | null>((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      if (cloneImageCache.size > 12) {
+        const oldest = cloneImageCache.keys().next().value;
+        if (oldest) cloneImageCache.delete(oldest);
+      }
+      cloneImageCache.set(dataUrl, img);
+      resolve(img);
+    };
+    img.onerror = () => resolve(null);
+    img.src = dataUrl;
+  });
+}
 
 /**
  * Mulberry32 deterministic PRNG so every page renders consistently across
@@ -181,28 +208,45 @@ function drawPaperTexture(
     ctx.restore();
   }
 
-  // Subtle organic paper grain & fibers (print-friendly light touch in clean mode)
-  const speckCount = Math.round((isClean ? 240 : 680) * intensity);
+  // Subtle cellulose tooth & micro-paper fibers even on clean sheets so pages never feel synthetic
+  if (isClean) {
+    ctx.save();
+    for (let i = 0; i < 6; i++) {
+      const cx = rng() * widthPx;
+      const cy = rng() * heightPx;
+      const rad = 90 + rng() * 140;
+      const g = ctx.createRadialGradient(cx, cy, 4, cx, cy, rad);
+      const tone = rng() > 0.5 ? '255,255,255' : '152,146,136';
+      const alpha = rng() > 0.5 ? 0.022 : 0.01;
+      g.addColorStop(0, `rgba(${tone}, ${alpha.toFixed(3)})`);
+      g.addColorStop(1, `rgba(${tone}, 0)`);
+      ctx.fillStyle = g;
+      ctx.fillRect(cx - rad, cy - rad, rad * 2, rad * 2);
+    }
+    ctx.restore();
+  }
+
+  const speckCount = Math.round((isClean ? 340 : 720) * intensity);
   ctx.save();
   for (let i = 0; i < speckCount; i++) {
     const x = rng() * widthPx;
     const y = rng() * heightPx;
-    const isLight = rng() > 0.62;
+    const isLight = rng() > 0.6;
     ctx.fillStyle = isLight
-      ? `rgba(255, 255, 255, ${(0.08 + rng() * 0.1).toFixed(2)})`
-      : `rgba(115, 108, 98, ${(0.012 + rng() * 0.022 * intensity).toFixed(3)})`;
-    const r = 0.4 + rng() * 0.85;
+      ? `rgba(255, 255, 255, ${(0.08 + rng() * 0.11).toFixed(2)})`
+      : `rgba(115, 108, 98, ${(0.014 + rng() * 0.024 * intensity).toFixed(3)})`;
+    const r = 0.4 + rng() * 0.9;
     ctx.fillRect(x, y, r, r);
   }
 
-  const fiberCount = Math.round((isClean ? 35 : 110) * intensity);
+  const fiberCount = Math.round((isClean ? 55 : 120) * intensity);
   ctx.lineWidth = 0.5;
   for (let i = 0; i < fiberCount; i++) {
     const x = rng() * widthPx;
     const y = rng() * heightPx;
     const len = 2.5 + rng() * 6.5;
     const angle = rng() * Math.PI * 2;
-    ctx.strokeStyle = `rgba(110, 102, 92, ${(0.016 + rng() * 0.026 * intensity).toFixed(3)})`;
+    ctx.strokeStyle = `rgba(110, 102, 92, ${(0.018 + rng() * 0.026 * intensity).toFixed(3)})`;
     ctx.beginPath();
     ctx.moveTo(x, y);
     ctx.quadraticCurveTo(
@@ -504,7 +548,8 @@ function drawPaperBackground(
   geometry: PageGeometry,
   paper: PaperTemplate,
   settings: AssignmentSettings,
-  pageNumber: number
+  pageNumber: number,
+  clonedBgImage?: HTMLImageElement | null
 ): PageFoldProfile {
   const {
     widthPx,
@@ -520,6 +565,26 @@ function drawPaperBackground(
 
   const wearMode: PaperWearMode = settings.paperWear ?? 'clean';
   const realismSeed = settings.realismSeed ?? 1;
+  const clone = settings.clonedHandwriting;
+
+  // When cloning onto the exact uploaded page, preserve the exact cleaned photographed sheet directly
+  if (
+    clone?.enabled &&
+    clone.renderMode === 'exact-page' &&
+    clonedBgImage &&
+    clonedBgImage.naturalWidth > 0
+  ) {
+    ctx.fillStyle = clone.extractedPaperHex || paper.backgroundHex;
+    ctx.fillRect(0, 0, widthPx, heightPx);
+    ctx.drawImage(clonedBgImage, 0, 0, widthPx, heightPx);
+    return drawPaperFoldsAndWear(
+      ctx,
+      geometry,
+      pageNumber,
+      wearMode,
+      realismSeed
+    );
+  }
 
   // Base paper stock color
   ctx.fillStyle = paper.backgroundHex;
@@ -585,15 +650,24 @@ function drawPaperBackground(
       }
     }
   } else if (paper.pattern !== 'plain' && paper.pattern !== 'linen') {
-    // Horizontal ruled lines with subtle printed-ink translucency
+    // Horizontal offset-printed ruled lines with authentic paper-absorption softness
     ctx.save();
     ctx.strokeStyle = paper.lineColor;
-    ctx.globalAlpha = 0.88;
-    ctx.lineWidth = 0.8;
+    ctx.globalAlpha = 0.78;
+    ctx.lineWidth = 0.78;
     ctx.beginPath();
     for (let y = firstRuleY; y <= visualBottomRuleY; y += lineHeightPx) {
       ctx.moveTo(0, y);
       ctx.lineTo(widthPx, y);
+    }
+    ctx.stroke();
+    // Faint secondary offset halo so rules do not look razor-sharp digital
+    ctx.globalAlpha = 0.16;
+    ctx.lineWidth = 1.45;
+    ctx.beginPath();
+    for (let y = firstRuleY; y <= visualBottomRuleY; y += lineHeightPx) {
+      ctx.moveTo(0, y + 0.15);
+      ctx.lineTo(widthPx, y + 0.15);
     }
     ctx.stroke();
     ctx.restore();
@@ -997,8 +1071,15 @@ function drawHandwrittenTextLine(
       const fatigueStretch = inkVariation ? 1 + progress * 0.025 : 1;
       const scaleY = (0.975 + rng() * 0.05) * (hurried ? 0.96 : 1);
       const scaleX = (0.985 + rng() * 0.032) * fatigueStretch;
+      const wordFade =
+        inkVariation && word.length > 4
+          ? 1 - (j / word.length) * 0.06
+          : 1;
       const alpha = inkVariation
-        ? Math.min(0.97, Math.max(0.74, wordInkPressure + (rng() - 0.5) * 0.08))
+        ? Math.min(
+            0.97,
+            Math.max(0.74, (wordInkPressure + (rng() - 0.5) * 0.08) * wordFade)
+          )
         : 0.93;
 
       ctx.save();
@@ -1013,9 +1094,14 @@ function drawHandwrittenTextLine(
       ctx.fillText(chunk, 0, 0);
 
       if (!options?.mono && inkVariation) {
-        ctx.globalAlpha = 0.15 * template.penThickness;
-        ctx.fillText(chunk, 0.32, 0.22);
-        if (template.penThickness > 1.02 && rng() > 0.65) {
+        ctx.globalAlpha = 0.16 * template.penThickness;
+        ctx.fillText(chunk, 0.34, 0.22);
+        // Subtle ink pooling at word initial stroke & medium nib weight
+        if (j === 0 && rng() > 0.35) {
+          ctx.globalAlpha = 0.12 * template.penThickness;
+          ctx.fillText(chunk, -0.22, 0.15);
+        }
+        if (template.penThickness > 1.0 && rng() > 0.6) {
           ctx.globalAlpha = 0.09;
           ctx.fillText(chunk, -0.18, 0.28);
         }
@@ -1400,33 +1486,37 @@ function renderAssignmentHeaderZone(
   const firstRuleY = geometry.marginTopPx + geometry.headerPx;
   const leftMarginRuleX = getLeftMarginRuleX(geometry, paper);
 
-  const studentLineParts = [
-    settings.studentName?.trim(),
-    settings.rollNumber?.trim(),
-    settings.classSection?.trim(),
-  ].filter((v): v is string => Boolean(v));
+  const studentLineParts = settings.showHeader
+    ? [
+        settings.studentName?.trim(),
+        settings.rollNumber?.trim(),
+        settings.classSection?.trim(),
+      ].filter((v): v is string => Boolean(v))
+    : [];
   const studentHeaderStr = studentLineParts.join('  -  ');
   const titleStr = settings.showHeader ? settings.headerTitle.trim() : '';
-  const dateStr = settings.headerDate?.trim() || '';
+  const dateStr = settings.showHeader ? settings.headerDate?.trim() || '' : '';
 
-  // Fill top-right printed Page No. / Date box if paper has one
+  // Fill top-right printed Page No. / Date box if paper has one (only write Page No. when kept)
   if (paper.hasTopRightPageBox) {
     const boxW = 136;
     const boxH = 36;
     const boxX = geometry.widthPx - geometry.marginRightPx - boxW;
     const boxY = Math.max(8, firstRuleY - boxH - 8);
-    const pageStr = String(page.pageNumber).padStart(2, '0');
-    drawHandwrittenTextLine(
-      ctx,
-      pageStr,
-      boxX + 58,
-      boxY + 14,
-      template,
-      fontFamily,
-      penColor,
-      rng,
-      { fontSizeScale: 0.74, lineWidthPx: 70, inkVariation }
-    );
+    const pageInfo = getDisplayPageNumberInfo(page.pageNumber, 1, settings);
+    if (pageInfo.visible) {
+      drawHandwrittenTextLine(
+        ctx,
+        pageInfo.boxLabel,
+        boxX + 58,
+        boxY + 14,
+        template,
+        fontFamily,
+        penColor,
+        rng,
+        { fontSizeScale: 0.74, lineWidthPx: 70, inkVariation }
+      );
+    }
     if (dateStr) {
       drawHandwrittenTextLine(
         ctx,
@@ -1642,14 +1732,16 @@ function renderRawPageToContext(
   paper: PaperTemplate,
   settings: AssignmentSettings,
   fontFamily: string,
-  penColor: string
+  penColor: string,
+  clonedBgImage?: HTMLImageElement | null
 ) {
   const foldProfile = drawPaperBackground(
     ctx,
     geometry,
     paper,
     settings,
-    page.pageNumber
+    page.pageNumber,
+    clonedBgImage
   );
 
   const mistakesMode = settings.humanMistakes ?? 'subtle';
@@ -1659,22 +1751,33 @@ function renderRawPageToContext(
   const formatting = resolveFormattingPreset(template, settings);
   const useHandwrittenCode = formatting.handwrittenCode;
 
+  const isExactClonedPage = Boolean(
+    settings.clonedHandwriting?.enabled &&
+      settings.clonedHandwriting.renderMode === 'exact-page' &&
+      clonedBgImage
+  );
+
   const pageSeedStr = `${realismSeed}-${page.pageNumber}-${template.id}-${paper.id}-${page.lines
     .map((l) => l.text)
     .join('|')}`;
   const rng = createSeededRng(hashString(pageSeedStr));
 
   const firstRuleY = geometry.marginTopPx + geometry.headerPx;
-  const leftMarginRuleX = getLeftMarginRuleX(geometry, paper);
+  const leftMarginRuleX = isExactClonedPage
+    ? Math.max(36, geometry.marginLeftPx - 10)
+    : getLeftMarginRuleX(geometry, paper);
   const minLeftMarginEdge =
     paper.hasBinderHoles || paper.hasSpiralWire ? 44 : 14;
 
+  // Render assignment header cleanly above first ruling (avoid drawing over existing printed boxes on exact cloned pages unless empty)
   renderAssignmentHeaderZone(
     ctx,
     page,
     geometry,
-    template,
-    paper,
+    isExactClonedPage ? { ...template, fontSize: Math.min(18, template.fontSize) } : template,
+    isExactClonedPage
+      ? { ...paper, hasTopicDateBox: false, hasTopRightPageBox: false }
+      : paper,
     settings,
     fontFamily,
     penColor,
@@ -1683,7 +1786,7 @@ function renderRawPageToContext(
     rng
   );
 
-  // Render content lines aligned to ruled lines with organic margin drift, slope, and mistakes
+  // Render content lines aligned strictly to ruled lines with organic margin drift, slope, and mistakes
   const startRuleY = firstRuleY;
   const approxCharW = Math.max(5.5, template.fontSize * 0.39 + template.characterSpacing);
   let prevMarginOffsetPx = 0;
@@ -1691,7 +1794,9 @@ function renderRawPageToContext(
 
   for (let idx = 0; idx < page.lines.length; idx++) {
     const line: RenderedLine = page.lines[idx];
-    const baselineY = startRuleY + (idx + 1) * geometry.lineHeightPx - 5;
+    const baselineY = isExactClonedPage
+      ? startRuleY + (idx + 1) * geometry.lineHeightPx - 4
+      : startRuleY + (idx + 1) * geometry.lineHeightPx - 5;
 
     if (!line.text && !line.tableRow) continue;
 
@@ -2090,11 +2195,16 @@ function renderRawPageToContext(
   }
 
   // Page numbering (avoid colliding with top-right Page No. box if present)
+  const pageInfo = getDisplayPageNumberInfo(
+    page.pageNumber,
+    totalPages,
+    settings
+  );
   if (
-    settings.pageNumberPosition !== 'none' &&
+    pageInfo.visible &&
     !(paper.hasTopRightPageBox && settings.pageNumberPosition === 'top-right')
   ) {
-    const label = `Page ${page.pageNumber} of ${totalPages}`;
+    const label = pageInfo.footerLabel;
     const footerY =
       geometry.heightPx - Math.max(14, Math.min(26, geometry.marginBottomPx * 0.68));
     let px = geometry.widthPx - geometry.marginRightPx - 95;
@@ -2140,8 +2250,18 @@ export async function renderPageToCanvas(
   settings: AssignmentSettings,
   scale = 1.0
 ): Promise<void> {
-  const fontFamily = await ensureTemplateFontLoaded(template);
-  const penColor = settings.penColorOverride || template.penColor;
+  const resolvedClone = resolveClonedTemplates(template, paper, settings);
+  const effTemplate = resolvedClone.template;
+  const effPaper = resolvedClone.paper;
+  const penColor = resolvedClone.penColor;
+
+  const fontFamily = await ensureTemplateFontLoaded(effTemplate);
+  const clonedBgImage =
+    settings.clonedHandwriting?.enabled &&
+    settings.clonedHandwriting.renderMode === 'exact-page'
+      ? await loadCloneBackgroundImage(settings.clonedHandwriting.cleanedPageDataUrl)
+      : null;
+
   const filterSettings = resolvePageFilterSettings(settings);
   const realismSeed = settings.realismSeed ?? 1;
 
@@ -2161,11 +2281,12 @@ export async function renderPageToCanvas(
       page,
       totalPages,
       geometry,
-      template,
-      paper,
+      effTemplate,
+      effPaper,
       settings,
       fontFamily,
-      penColor
+      penColor,
+      clonedBgImage
     );
     ctx.restore();
     return;
@@ -2185,11 +2306,12 @@ export async function renderPageToCanvas(
     page,
     totalPages,
     geometry,
-    template,
-    paper,
+    effTemplate,
+    effPaper,
     settings,
     fontFamily,
-    penColor
+    penColor,
+    clonedBgImage
   );
   workCtx.restore();
 
@@ -2197,7 +2319,7 @@ export async function renderPageToCanvas(
     ctx,
     workCanvas,
     geometry,
-    paper,
+    effPaper,
     page.pageNumber,
     realismSeed,
     filterSettings,
@@ -2217,13 +2339,18 @@ export class PageRenderCache {
   ): string {
     const lineSig = page.lines.map((l) => `${l.blockType}:${l.text}`).join('\n');
     const f = resolvePageFilterSettings(settings);
-    return `${page.pageNumber}/${totalPages}|${templateId}|${paperId}|${
+    const cloneSig = settings.clonedHandwriting?.enabled
+      ? `${settings.clonedHandwriting.renderMode}:${settings.clonedHandwriting.extractedInkHex}:${settings.clonedHandwriting.fontSizePx}:${settings.clonedHandwriting.slantDegrees}:${hashString(
+          settings.clonedHandwriting.cleanedPageDataUrl.slice(0, 200)
+        )}`
+      : 'no-clone';
+    return `${page.pageNumber}/${totalPages}|${templateId}|${paperId}|${cloneSig}|${
       settings.penColorOverride || ''
     }|${settings.pageSize}|${settings.margins.top},${settings.margins.right},${
       settings.margins.bottom
     },${settings.margins.left}|${settings.lineSpacingMultiplier}|${
       settings.showLeftMarginLine
-    }|${settings.pageNumberPosition}|${settings.showHeader}:${
+    }|${settings.pageNumberPosition}:${settings.startPageNumber ?? 1}|${settings.showHeader}:${
       settings.headerTitle
     }|${settings.studentName || ''}:${settings.rollNumber || ''}:${
       settings.classSection || ''

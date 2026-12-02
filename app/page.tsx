@@ -110,6 +110,12 @@ export default function LandingPage() {
                 >
                   Explore handwriting styles
                 </Link>
+                <Link
+                  href="/restyle"
+                  className="inline-flex items-center justify-center rounded-lg px-3 py-3 text-sm font-medium text-[#4F46E5] transition-colors hover:underline underline-offset-4 whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#4F46E5]"
+                >
+                  Restyle handwritten pages
+                </Link>
               </div>
             </div>
 

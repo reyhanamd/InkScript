@@ -12,6 +12,13 @@ export const PREFERRED_CHAT_MODEL_ORDER: string[] = [
   'google/gemma-3-4b-it',
 ];
 
+export const PREFERRED_VISION_MODEL_ORDER: string[] = [
+  'nvidia/nemotron-3.5-super-vl-120b-a12b',
+  'mistralai/mistral-large-4-1t-a52b',
+  'google/gemma-3-12b-it',
+  'google/gemma-3-4b-it',
+];
+
 const NON_CHAT_PATTERNS =
   /(embed|nvclip|guard|safety|pii|detector|topic-control|ising-calibration|translate|starcoder|cosmos|retriever)/i;
 
@@ -19,6 +26,14 @@ export function isChatCapableModelId(modelId: string): boolean {
   const id = modelId.trim();
   if (!id) return false;
   return !NON_CHAT_PATTERNS.test(id);
+}
+
+export function buildVisionModelChain(unhealthyModels?: Set<string>): string[] {
+  const healthy =
+    unhealthyModels && unhealthyModels.size > 0
+      ? PREFERRED_VISION_MODEL_ORDER.filter((id) => !unhealthyModels.has(id))
+      : PREFERRED_VISION_MODEL_ORDER;
+  return healthy.length > 0 ? healthy : PREFERRED_VISION_MODEL_ORDER;
 }
 
 export function buildFallbackModelChain(

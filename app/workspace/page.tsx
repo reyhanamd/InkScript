@@ -1,7 +1,7 @@
 'use client';
 
-import React, { Suspense, useEffect, useMemo, useState } from 'react';
-import { useSearchParams } from 'next/navigation';
+import React, { Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { motion } from 'motion/react';
 import { Save, CheckCircle2 } from 'lucide-react';
 import TopNav from '@/components/TopNav';
@@ -40,6 +40,7 @@ import {
   ensureTemplateFontLoaded,
 } from '@/lib/handwriting-renderer';
 import { resolveFormattingPreset } from '@/lib/handwriting-analysis';
+import { resolveClonedTemplates } from '@/lib/handwriting-clone';
 
 const WORKSPACE_STEPS = [
   { id: 1, label: 'Upload' },
@@ -50,7 +51,9 @@ const WORKSPACE_STEPS = [
 ] as const;
 
 function WorkspaceContent() {
+  const router = useRouter();
   const searchParams = useSearchParams();
+  const skipNextReloadRef = useRef(false);
   const [step, setStep] = useState<number>(1);
   const [assignment, setAssignment] = useState<AssignmentRecord | null>(null);
   const [docSize, setDocSize] = useState<number | undefined>(undefined);
@@ -60,6 +63,10 @@ function WorkspaceContent() {
 
   // Initialize or resume assignment from URL params / localStorage
   useEffect(() => {
+    if (skipNextReloadRef.current) {
+      skipNextReloadRef.current = false;
+      return;
+    }
     let active = true;
     const idParam = searchParams.get('id');
     const styleParam = searchParams.get('style');
@@ -152,21 +159,29 @@ function WorkspaceContent() {
   const layoutEvaluation = useMemo(() => {
     if (!assignment) return null;
     void fontReadyTick;
-    const template = getHandwritingTemplate(
+    const baseTemplate = getHandwritingTemplate(
       assignment.settings.handwritingTemplateId
     );
-    const paper = getPaperTemplate(assignment.settings.paperTemplateId);
-    const formatting = resolveFormattingPreset(template, assignment.settings);
+    const basePaper = getPaperTemplate(assignment.settings.paperTemplateId);
+    const resolvedClone = resolveClonedTemplates(
+      baseTemplate,
+      basePaper,
+      assignment.settings
+    );
+    const formatting = resolveFormattingPreset(
+      resolvedClone.template,
+      assignment.settings
+    );
     const blocks = buildAssignmentBlocks(
       assignment.questions,
       assignment.answers,
       formatting
     );
-    const measureFn = createCanvasTextMeasurer(template);
+    const measureFn = createCanvasTextMeasurer(resolvedClone.template);
     return evaluatePageFit(
       blocks,
-      template,
-      paper,
+      resolvedClone.template,
+      resolvedClone.paper,
       assignment.settings,
       measureFn
     );
@@ -249,6 +264,29 @@ function WorkspaceContent() {
     });
     setSaveBadge(true);
     setTimeout(() => setSaveBadge(false), 2000);
+  };
+
+  const handleGenerateNewAssignment = () => {
+    if (
+      assignment.questions.length > 0 ||
+      assignment.title !== 'Untitled Assignment' ||
+      Object.keys(assignment.answers).length > 0
+    ) {
+      saveAssignmentRecord({
+        ...assignment,
+        estimatedPages: layoutEvaluation.pages.length,
+        status: Object.keys(assignment.answers).length > 0 ? 'ready' : 'draft',
+      });
+    }
+    const prefs = loadUserPreferences();
+    const fresh = createBlankAssignment(prefs);
+    setDocSize(undefined);
+    setAssignment(fresh);
+    setStep(1);
+    if (searchParams.toString() !== 'new=1') {
+      skipNextReloadRef.current = true;
+      router.replace('/workspace?new=1');
+    }
   };
 
   const handleReanalyzeWithAi = async () => {
@@ -521,6 +559,20 @@ function WorkspaceContent() {
             pages={layoutEvaluation.pages}
             geometry={layoutEvaluation.geometry}
             fitResult={layoutEvaluation.result}
+            onTitleChange={(nextTitle) =>
+              setAssignment((prev) =>
+                prev
+                  ? {
+                      ...prev,
+                      title: nextTitle,
+                      settings: {
+                        ...prev.settings,
+                        headerTitle: nextTitle,
+                      },
+                    }
+                  : prev
+              )
+            }
             onSettingsChange={updateSettings}
             onAnswerUpdate={(qId, content) => {
               const wc = content.trim() ? content.trim().split(/\s+/).length : 0;
@@ -540,6 +592,7 @@ function WorkspaceContent() {
             }}
             onSaveAssignment={handleManualSave}
             onBack={() => setStep(4)}
+            onGenerateNewAssignment={handleGenerateNewAssignment}
           />
         )}
       </motion.div>

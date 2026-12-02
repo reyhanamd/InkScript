@@ -9,6 +9,7 @@ import { Menu, X } from 'lucide-react';
 const NAV_LINKS = [
   { href: '/#how-it-works', label: 'How it works' },
   { href: '/styles', label: 'Handwriting styles' },
+  { href: '/restyle', label: 'Restyle pages' },
   { href: '/assignments', label: 'My assignments' },
   { href: '/settings', label: 'Settings' },
 ];

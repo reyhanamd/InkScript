@@ -211,6 +211,7 @@ export interface AssignmentSettings {
   footerSpaceMm: number;
   showLeftMarginLine: boolean;
   pageNumberPosition: PageNumberPosition;
+  startPageNumber?: number;
   handwritingTemplateId: string;
   paperTemplateId: string;
   penColorOverride: string | null;
@@ -243,6 +244,37 @@ export interface AssignmentSettings {
   filterNoise?: number;
   filterPageTilt?: boolean;
   pdfFormationMode?: PdfFormationMode;
+  clonedHandwriting?: ClonedHandwritingConfig | null;
+}
+
+export type ClonedPageRenderMode = 'exact-page' | 'same-style-paper';
+
+export interface ClonedHandwritingConfig {
+  enabled: boolean;
+  sourceFileName: string;
+  sourcePreviewDataUrl?: string;
+  cleanedPageDataUrl: string;
+  renderMode: ClonedPageRenderMode;
+  baseTemplateId: string;
+  extractedInkHex: string;
+  extractedPaperHex: string;
+  extractedRulingHex: string;
+  extractedMarginHex: string;
+  hasHorizontalRulings: boolean;
+  hasLeftMarginRule: boolean;
+  fontSizePx: number;
+  slantDegrees: number;
+  penThickness: number;
+  characterSpacing: number;
+  baselineVariation: number;
+  wordSpacingVariation: number;
+  firstRuleYRatio: number;
+  lineSpacingRatio: number;
+  leftMarginRatio: number;
+  questionNumberStyle?: QuestionNumberStyle;
+  includeAnswerLabel?: boolean;
+  highlightHeadings?: HeadingHighlightMode;
+  summary: string;
 }
 
 export interface AssignmentRecord {

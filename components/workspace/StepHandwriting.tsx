@@ -9,6 +9,7 @@ import {
   SlidersHorizontal,
 } from 'lucide-react';
 import HandwrittenSamplePreview from '@/components/HandwrittenSamplePreview';
+import HandwritingClonePanel from '@/components/HandwritingClonePanel';
 import {
   HANDWRITING_CATEGORIES,
   HANDWRITING_TEMPLATES,
@@ -85,6 +86,16 @@ export default function StepHandwriting({
     <div className="grid grid-cols-1 gap-8 lg:grid-cols-12">
       {/* Main 70% Style & Paper Selection (open hairline grid) */}
       <div className="space-y-8 lg:col-span-8">
+        <section
+          aria-labelledby="clone-handwriting-heading"
+          className="border-b border-[#E2E8F0] pb-6"
+        >
+          <HandwritingClonePanel
+            settings={settings}
+            onSettingsChange={onSettingsChange}
+          />
+        </section>
+
         <section aria-labelledby="hw-picker-heading">
           <div>
             <h2
@@ -960,29 +971,102 @@ export default function StepHandwriting({
                 </select>
               </div>
 
-              <div>
-                <label
-                  htmlFor="hw-page-num-pos"
-                  className="block text-xs font-medium text-[#64748B]"
-                >
-                  Page number position
-                </label>
-                <select
-                  id="hw-page-num-pos"
-                  value={settings.pageNumberPosition}
-                  onChange={(e) =>
-                    onSettingsChange({
-                      ...settings,
-                      pageNumberPosition: e.target.value as PageNumberPosition,
-                    })
-                  }
-                  className="mt-1 w-full rounded-lg border border-[#E2E8F0] bg-white px-3 py-2 text-sm text-[#172033]"
-                >
-                  <option value="bottom-right">Bottom right</option>
-                  <option value="bottom-center">Bottom center</option>
-                  <option value="top-right">Top right</option>
-                  <option value="none">Hidden</option>
-                </select>
+              <div className="sm:col-span-2 grid grid-cols-1 gap-3 sm:grid-cols-3">
+                <div>
+                  <span className="block text-xs font-medium text-[#64748B]">
+                    Page numbers
+                  </span>
+                  <div className="mt-1 flex items-center gap-1 rounded-lg bg-[#F1F5F9] p-1">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onSettingsChange({
+                          ...settings,
+                          pageNumberPosition:
+                            settings.pageNumberPosition === 'none'
+                              ? 'bottom-right'
+                              : settings.pageNumberPosition,
+                        })
+                      }
+                      className={`flex-1 rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors ${
+                        settings.pageNumberPosition !== 'none'
+                          ? 'bg-white text-[#172033] shadow-sm'
+                          : 'text-[#64748B] hover:text-[#172033]'
+                      }`}
+                    >
+                      Keep
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onSettingsChange({
+                          ...settings,
+                          pageNumberPosition: 'none',
+                        })
+                      }
+                      className={`flex-1 rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors ${
+                        settings.pageNumberPosition === 'none'
+                          ? 'bg-white text-[#172033] shadow-sm'
+                          : 'text-[#64748B] hover:text-[#172033]'
+                      }`}
+                    >
+                      Remove
+                    </button>
+                  </div>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="hw-page-num-pos"
+                    className="block text-xs font-medium text-[#64748B]"
+                  >
+                    Page number position
+                  </label>
+                  <select
+                    id="hw-page-num-pos"
+                    disabled={settings.pageNumberPosition === 'none'}
+                    value={settings.pageNumberPosition}
+                    onChange={(e) =>
+                      onSettingsChange({
+                        ...settings,
+                        pageNumberPosition: e.target.value as PageNumberPosition,
+                      })
+                    }
+                    className="mt-1 w-full rounded-lg border border-[#E2E8F0] bg-white px-3 py-2 text-sm text-[#172033] disabled:bg-[#F8FAFC] disabled:text-[#94A3B8]"
+                  >
+                    <option value="bottom-right">Bottom right</option>
+                    <option value="bottom-center">Bottom center</option>
+                    <option value="top-right">Top right</option>
+                    <option value="none">Removed</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="hw-start-page-num"
+                    className="block text-xs font-medium text-[#64748B]"
+                  >
+                    Start at page #
+                  </label>
+                  <input
+                    id="hw-start-page-num"
+                    type="number"
+                    min={1}
+                    max={9999}
+                    disabled={settings.pageNumberPosition === 'none'}
+                    value={settings.startPageNumber ?? 1}
+                    onChange={(e) =>
+                      onSettingsChange({
+                        ...settings,
+                        startPageNumber: Math.max(
+                          1,
+                          Math.min(9999, parseInt(e.target.value, 10) || 1)
+                        ),
+                      })
+                    }
+                    className="mt-1 w-full rounded-lg border border-[#E2E8F0] bg-white px-3 py-2 text-sm text-[#172033] tabular-nums disabled:bg-[#F8FAFC] disabled:text-[#94A3B8]"
+                  />
+                </div>
               </div>
 
               {settings.pageSize === 'Custom' && (

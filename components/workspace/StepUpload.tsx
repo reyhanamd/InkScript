@@ -234,20 +234,24 @@ export default function StepUpload({
         .map((p) => p.pageNumber);
 
       if (parsed.fileType === 'IMAGE') {
-        setOcrWarning('Image file detected. Running automatic OCR to read questions...');
+        setOcrWarning('Image file detected. Reading handwritten or printed questions with Vision AI & OCR...');
         try {
-          const ocrText = await runOcrOnImageFile(file, (u) => {
-            setOcrStatus(u.statusText);
-            setOcrProgress(u.pageProgress);
-          });
+          const ocrText = await runOcrOnImageFile(
+            file,
+            (u) => {
+              setOcrStatus(u.statusText);
+              setOcrProgress(u.pageProgress);
+            },
+            'questions'
+          );
           combinedText = `--- Page 1 ---\n${ocrText}`;
           if (!ocrText || ocrText.trim().length < 8) {
             setOcrWarning(
-              'Image OCR found limited readable text. You can review or edit the extracted text below.'
+              'Image recognition found limited readable text. You can review or edit the extracted text below.'
             );
             setShowRawEditor(true);
           } else {
-            setOcrWarning('Image OCR completed. AI checked and arranged the detected questions.');
+            setOcrWarning('Image reading completed. AI checked and arranged the detected questions.');
           }
         } catch {
           setOcrWarning(

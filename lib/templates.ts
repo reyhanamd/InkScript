@@ -1103,6 +1103,7 @@ export const DEFAULT_ASSIGNMENT_SETTINGS: AssignmentSettings = {
   footerSpaceMm: 7,
   showLeftMarginLine: true,
   pageNumberPosition: 'bottom-right',
+  startPageNumber: 1,
   handwritingTemplateId: 'fine-cursive-assignment',
   paperTemplateId: 'standard-ruled',
   penColorOverride: null,
