@@ -96,6 +96,7 @@ export default function StepPreview({
   const [currentPageIdx, setCurrentPageIdx] = useState(0);
   const [zoom, setZoom] = useState(0.85);
   const [exportProgress, setExportProgress] = useState<string | null>(null);
+  const [exportError, setExportError] = useState<string | null>(null);
   const [savedToast, setSavedToast] = useState(false);
   const [editingQuestionId, setEditingQuestionId] = useState<string | null>(
     null
@@ -123,33 +124,53 @@ export default function StepPreview({
     if (!canvas || !currentPage) return;
 
     let cancelled = false;
+    let rafId: number | null = null;
     const render = async () => {
-      await renderPageToCanvas(
-        canvas,
-        currentPage,
-        pages.length,
-        geometry,
-        template,
-        paper,
-        settings,
-        1.5
-      );
       if (cancelled) return;
-      const cacheKey = cacheRef.current.getKey(
-        currentPage,
-        pages.length,
-        template.id,
-        paper.id,
-        settings
-      );
-      const dataUrl = canvas.toDataURL('image/jpeg', 0.72);
-      cacheRef.current.set(cacheKey, dataUrl);
-      setThumbnails((prev) => ({ ...prev, [currentPage.pageNumber]: dataUrl }));
+      try {
+        await renderPageToCanvas(
+          canvas,
+          currentPage,
+          pages.length,
+          geometry,
+          template,
+          paper,
+          settings,
+          1.5
+        );
+        if (cancelled) return;
+        const cacheKey = cacheRef.current.getKey(
+          currentPage,
+          pages.length,
+          template.id,
+          paper.id,
+          settings
+        );
+        const dataUrl = canvas.toDataURL('image/jpeg', 0.72);
+        cacheRef.current.set(cacheKey, dataUrl);
+        setThumbnails((prev) => ({ ...prev, [currentPage.pageNumber]: dataUrl }));
+      } catch (err) {
+        if (!cancelled) {
+          setExportError(
+            err instanceof Error
+              ? err.message
+              : 'Preview render hit a temporary error. Please adjust settings and retry.'
+          );
+        }
+      }
     };
 
-    render();
+    const timer = setTimeout(() => {
+      if (cancelled) return;
+      rafId = window.requestAnimationFrame(() => {
+        void render();
+      });
+    }, 24);
+
     return () => {
       cancelled = true;
+      clearTimeout(timer);
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
     };
   }, [currentPage, pages.length, geometry, template, paper, settings]);
 
@@ -186,6 +207,7 @@ export default function StepPreview({
           const thumbUrl = offscreen.toDataURL('image/jpeg', 0.65);
           cacheRef.current.set(key, thumbUrl);
           updates[p.pageNumber] = thumbUrl;
+          await new Promise<void>((resolve) => setTimeout(resolve, 0));
         }
       }
       if (!cancelled) {
@@ -193,9 +215,13 @@ export default function StepPreview({
       }
     };
 
-    renderMissingThumbnails();
+    const timer = setTimeout(() => {
+      void renderMissingThumbnails();
+    }, 240);
+
     return () => {
       cancelled = true;
+      clearTimeout(timer);
     };
   }, [pages, geometry, template, paper, settings]);
 
@@ -205,6 +231,7 @@ export default function StepPreview({
   }, [currentPage, questions]);
 
   const handleDownloadPdf = async () => {
+    setExportError(null);
     setExportProgress('Preparing PDF (1/' + pages.length + ')...');
     try {
       await exportAssignmentToPdf(
@@ -216,6 +243,10 @@ export default function StepPreview({
         settings,
         (cur, tot) => setExportProgress(`Rendering PDF page ${cur}/${tot}...`)
       );
+    } catch (err) {
+      setExportError(
+        err instanceof Error ? err.message : 'Failed to export PDF.'
+      );
     } finally {
       setExportProgress(null);
     }
@@ -223,6 +254,7 @@ export default function StepPreview({
 
   const handleDownloadPng = async () => {
     if (!currentPage) return;
+    setExportError(null);
     setExportProgress(`Exporting page ${currentPage.pageNumber}...`);
     try {
       await downloadSinglePagePng(
@@ -234,15 +266,24 @@ export default function StepPreview({
         paper,
         settings
       );
+    } catch (err) {
+      setExportError(
+        err instanceof Error ? err.message : 'Failed to export PNG.'
+      );
     } finally {
       setExportProgress(null);
     }
   };
 
   const handlePrint = async () => {
+    setExportError(null);
     setExportProgress('Preparing print view...');
     try {
       await printAssignmentPages(pages, geometry, template, paper, settings);
+    } catch (err) {
+      setExportError(
+        err instanceof Error ? err.message : 'Failed to prepare print view.'
+      );
     } finally {
       setExportProgress(null);
     }
@@ -1201,6 +1242,16 @@ export default function StepPreview({
                 className="rounded-lg bg-indigo-50 px-3 py-2 text-xs font-medium text-[#4F46E5]"
               >
                 {exportProgress}
+              </div>
+            )}
+
+            {exportError && (
+              <div
+                role="alert"
+                className="flex items-start gap-2 rounded-lg bg-red-50 px-3 py-2 text-xs text-[#DC2626]"
+              >
+                <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                <span>{exportError}</span>
               </div>
             )}
 

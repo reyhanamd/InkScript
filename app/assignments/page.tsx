@@ -31,6 +31,7 @@ import {
   ensureTemplateFontLoaded,
 } from '@/lib/handwriting-renderer';
 import { resolveFormattingPreset } from '@/lib/handwriting-analysis';
+import { resolveClonedTemplates } from '@/lib/handwriting-clone';
 import { exportAssignmentToPdf } from '@/lib/pdf-export';
 
 export default function MyAssignmentsPage() {
@@ -38,6 +39,7 @@ export default function MyAssignmentsPage() {
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState('');
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
+  const [exportError, setExportError] = useState<string | null>(null);
   const [pendingDelete, setPendingDelete] = useState<AssignmentRecord | null>(
     null
   );
@@ -73,23 +75,29 @@ export default function MyAssignmentsPage() {
   };
 
   const handleDownloadPdf = async (record: AssignmentRecord) => {
+    setExportError(null);
     setDownloadingId(record.id);
     try {
-      const template = getHandwritingTemplate(
+      const baseTemplate = getHandwritingTemplate(
         record.settings.handwritingTemplateId
       );
-      const paper = getPaperTemplate(record.settings.paperTemplateId);
-      await ensureTemplateFontLoaded(template);
-      const measureFn = createCanvasTextMeasurer(template);
+      const basePaper = getPaperTemplate(record.settings.paperTemplateId);
+      const resolved = resolveClonedTemplates(
+        baseTemplate,
+        basePaper,
+        record.settings
+      );
+      await ensureTemplateFontLoaded(resolved.template);
+      const measureFn = createCanvasTextMeasurer(resolved.template);
       const blocks = buildAssignmentBlocks(
         record.questions,
         record.answers,
-        resolveFormattingPreset(template, record.settings)
+        resolveFormattingPreset(resolved.template, record.settings)
       );
       const { pages, geometry } = evaluatePageFit(
         blocks,
-        template,
-        paper,
+        resolved.template,
+        resolved.paper,
         record.settings,
         measureFn
       );
@@ -97,9 +105,13 @@ export default function MyAssignmentsPage() {
         record.title,
         pages,
         geometry,
-        template,
-        paper,
+        resolved.template,
+        resolved.paper,
         record.settings
+      );
+    } catch {
+      setExportError(
+        `Could not export "${record.title}" as PDF. Try opening it in the workspace first.`
       );
     } finally {
       setDownloadingId(null);
@@ -129,6 +141,12 @@ export default function MyAssignmentsPage() {
             <span>Create Assignment</span>
           </Link>
         </div>
+
+        {exportError && (
+          <div className="mt-4 rounded-lg bg-red-50 px-4 py-3 text-xs text-[#DC2626]">
+            {exportError}
+          </div>
+        )}
 
         {assignments.length === 0 ? (
           <div className="py-16 text-center">

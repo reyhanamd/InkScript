@@ -41,8 +41,30 @@ export default function HandwrittenSamplePreview({
   testId,
 }: HandwrittenSamplePreviewProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const [isNearViewport, setIsNearViewport] = React.useState(!compact);
 
   useEffect(() => {
+    if (isNearViewport) return;
+    const el = canvasRef.current;
+    if (!el || typeof IntersectionObserver === 'undefined') {
+      setIsNearViewport(true);
+      return;
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setIsNearViewport(true);
+          observer.disconnect();
+        }
+      },
+      { rootMargin: '320px 0px' }
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [isNearViewport]);
+
+  useEffect(() => {
+    if (!isNearViewport) return;
     let active = true;
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -173,32 +195,36 @@ export default function HandwrittenSamplePreview({
       );
     }
 
-    const renderSample = async () => {
-      await ensureTemplateFontLoaded(template);
+    const rafId = requestAnimationFrame(() => {
       if (!active) return;
-      const measureFn = createCanvasTextMeasurer(template);
-      const pages = paginateBlocks(blocks, geometry, template, measureFn);
-      const firstPage = pages[0];
-      await renderPageToCanvas(
-        canvas,
-        firstPage,
-        pages.length,
-        geometry,
-        template,
-        paper,
-        settings,
-        compact ? 1.15 : 1.35
-      );
-    };
+      const renderSample = async () => {
+        await ensureTemplateFontLoaded(template);
+        if (!active) return;
+        const measureFn = createCanvasTextMeasurer(template);
+        const pages = paginateBlocks(blocks, geometry, template, measureFn);
+        const firstPage = pages[0];
+        await renderPageToCanvas(
+          canvas,
+          firstPage,
+          pages.length,
+          geometry,
+          template,
+          paper,
+          settings,
+          compact ? 1.1 : 1.35
+        );
+      };
 
-    renderSample().catch(() => {
-      // Ignore unmount cancellation
+      renderSample().catch(() => {
+        // Ignore unmount cancellation
+      });
     });
 
     return () => {
       active = false;
+      cancelAnimationFrame(rafId);
     };
-  }, [templateId, paperId, penColor, customText, compact, halfSheet]);
+  }, [templateId, paperId, penColor, customText, compact, halfSheet, isNearViewport]);
 
   return (
     <canvas

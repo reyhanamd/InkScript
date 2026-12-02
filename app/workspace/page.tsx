@@ -187,7 +187,7 @@ function WorkspaceContent() {
     );
   }, [assignment, fontReadyTick]);
 
-  // Persist changes to localStorage whenever user has questions or title edits
+  // Debounced persistence to localStorage so typing & real-time sliders stay lag-free
   useEffect(() => {
     if (!assignment) return;
     if (
@@ -198,11 +198,17 @@ function WorkspaceContent() {
       const answeredCount = Object.keys(assignment.answers).length;
       const status: AssignmentRecord['status'] =
         answeredCount > 0 ? 'ready' : 'draft';
-      saveAssignmentRecord({
+      const payload: AssignmentRecord = {
         ...assignment,
         estimatedPages: estPages,
         status,
-      });
+      };
+      const timer = setTimeout(() => {
+        saveAssignmentRecord(payload);
+      }, 280);
+      return () => {
+        clearTimeout(timer);
+      };
     }
   }, [assignment, layoutEvaluation?.pages.length]);
 
@@ -314,6 +320,8 @@ function WorkspaceContent() {
           aiArranged: Boolean(data.aiArranged),
         });
       }
+    } catch {
+      // Keep existing parsed questions cleanly if network request fails
     } finally {
       setReanalyzing(false);
     }

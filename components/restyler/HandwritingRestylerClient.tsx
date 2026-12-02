@@ -202,32 +202,51 @@ export default function HandwritingRestylerClient() {
     if (!canvas || !currentPage) return;
 
     let cancelled = false;
+    let rafId: number | null = null;
     const render = async () => {
-      await renderPageToCanvas(
-        canvas,
-        currentPage,
-        pages.length,
-        geometry,
-        template,
-        paper,
-        settings,
-        1.5
-      );
       if (cancelled) return;
-      const cacheKey = cacheRef.current.getKey(
-        currentPage,
-        pages.length,
-        template.id,
-        paper.id,
-        settings
-      );
-      const dataUrl = canvas.toDataURL('image/jpeg', 0.72);
-      cacheRef.current.set(cacheKey, dataUrl);
-      setThumbnails((prev) => ({ ...prev, [currentPage.pageNumber]: dataUrl }));
+      try {
+        await renderPageToCanvas(
+          canvas,
+          currentPage,
+          pages.length,
+          geometry,
+          template,
+          paper,
+          settings,
+          1.5
+        );
+        if (cancelled) return;
+        const cacheKey = cacheRef.current.getKey(
+          currentPage,
+          pages.length,
+          template.id,
+          paper.id,
+          settings
+        );
+        const dataUrl = canvas.toDataURL('image/jpeg', 0.72);
+        cacheRef.current.set(cacheKey, dataUrl);
+        setThumbnails((prev) => ({ ...prev, [currentPage.pageNumber]: dataUrl }));
+      } catch (err) {
+        if (!cancelled) {
+          setErrorMsg(
+            err instanceof Error
+              ? err.message
+              : 'Preview render hit a temporary error.'
+          );
+        }
+      }
     };
-    render();
+    const timer = setTimeout(() => {
+      if (cancelled) return;
+      rafId = window.requestAnimationFrame(() => {
+        void render();
+      });
+    }, 24);
     return () => {
       cancelled = true;
+      clearTimeout(timer);
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
     };
   }, [currentPage, pages.length, geometry, template, paper, settings]);
 
@@ -263,13 +282,17 @@ export default function HandwritingRestylerClient() {
           const url = offscreen.toDataURL('image/jpeg', 0.65);
           cacheRef.current.set(key, url);
           next[p.pageNumber] = url;
+          await new Promise<void>((resolve) => setTimeout(resolve, 0));
         }
       }
       if (!cancelled) setThumbnails(next);
     };
-    renderThumbs();
+    const timer = setTimeout(() => {
+      void renderThumbs();
+    }, 240);
     return () => {
       cancelled = true;
+      clearTimeout(timer);
     };
   }, [pages, geometry, template, paper, settings]);
 
@@ -476,6 +499,7 @@ export default function HandwritingRestylerClient() {
 
   const handleDownloadPdf = async () => {
     if (!notesText.trim()) return;
+    setErrorMsg(null);
     setExportStatus(`Preparing PDF (1/${pages.length})...`);
     try {
       await exportAssignmentToPdf(
@@ -487,6 +511,10 @@ export default function HandwritingRestylerClient() {
         settings,
         (cur, tot) => setExportStatus(`Rendering PDF page ${cur}/${tot}...`)
       );
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : 'Failed to export restyled PDF.'
+      );
     } finally {
       setExportStatus(null);
     }
@@ -494,6 +522,7 @@ export default function HandwritingRestylerClient() {
 
   const handleDownloadPng = async () => {
     if (!currentPage || !notesText.trim()) return;
+    setErrorMsg(null);
     setExportStatus(`Exporting page ${currentPage.pageNumber}...`);
     try {
       await downloadSinglePagePng(
@@ -505,6 +534,10 @@ export default function HandwritingRestylerClient() {
         paper,
         settings
       );
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : 'Failed to export page PNG.'
+      );
     } finally {
       setExportStatus(null);
     }
@@ -512,9 +545,14 @@ export default function HandwritingRestylerClient() {
 
   const handlePrint = async () => {
     if (!notesText.trim()) return;
+    setErrorMsg(null);
     setExportStatus('Preparing print view...');
     try {
       await printAssignmentPages(pages, geometry, template, paper, settings);
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : 'Failed to open print dialog.'
+      );
     } finally {
       setExportStatus(null);
     }

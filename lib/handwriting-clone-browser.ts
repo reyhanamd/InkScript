@@ -19,14 +19,15 @@ async function loadImageElement(src: string): Promise<HTMLImageElement> {
 /**
  * Browser-side Handwriting & Page Clone builder:
  * 1) Decodes an uploaded PNG/JPG (or built-in sample URL) onto a clean A4-proportioned offscreen canvas.
- * 2) Analyzes pen ink color, paper tone, horizontal ruling spacing, and vertical margin rule.
- * 3) Cleanly inpaints old handwriting strokes off the page so the exact photographed sheet becomes reusable.
- * 4) Queries Vision AI (when available) to match closest handwriting slant/stroke/formatting traits.
+ * 2) Analyzes pen ink color, paper tone, horizontal ruling spacing, and vertical margin rule in ~200ms.
+ * 3) Cleanly inpaints old handwriting strokes & highlighter streaks off the page so the exact sheet becomes reusable immediately.
+ * 4) Optionally runs Vision AI in the background via `onVisionRefined` so the UI responds in real time without blocking.
  */
 export async function processHandwritingCloneSource(params: {
   source: File | string;
   fileName?: string;
   renderMode?: ClonedPageRenderMode;
+  onVisionRefined?: (refined: ClonedHandwritingConfig) => void;
 }): Promise<ClonedHandwritingConfig> {
   if (typeof document === 'undefined') {
     throw new Error('Cloning requires browser canvas context.');
@@ -82,37 +83,50 @@ export async function processHandwritingCloneSource(params: {
     ctx.putImageData(cleanedImgData, 0, 0);
     const cleanedPageDataUrl = canvas.toDataURL('image/jpeg', 0.84);
 
-    // Optional Vision AI style matching (non-blocking bounded wait)
-    let visionHints: VisionCloneStyleHints | null = null;
-    const visionController = new AbortController();
-    const visionTimer = setTimeout(() => visionController.abort(), 8000);
-    try {
-      const res = await fetch('/api/nvidia/analyze-handwriting-clone', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ imageDataUrl: sourcePreviewDataUrl }),
-        signal: visionController.signal,
-      });
-      if (res.ok) {
-        const payload = await res.json();
-        if (payload?.aiEnhanced && payload?.hints) {
-          visionHints = payload.hints as VisionCloneStyleHints;
-        }
-      }
-    } catch {
-      // Deterministic canvas analysis already handles full cloning reliably
-    } finally {
-      clearTimeout(visionTimer);
-    }
-
-    return buildClonedHandwritingConfig({
+    const initialConfig = buildClonedHandwritingConfig({
       fileName,
       cleanedPageDataUrl,
       sourcePreviewDataUrl,
       metrics,
-      visionHints,
+      visionHints: null,
       renderMode: params.renderMode ?? 'exact-page',
     });
+
+    // Non-blocking background Vision AI style refinement so clone activates in real time (~200ms)
+    if (params.onVisionRefined) {
+      const onRefined = params.onVisionRefined;
+      const visionController = new AbortController();
+      const visionTimer = setTimeout(() => visionController.abort(), 11000);
+      void fetch('/api/nvidia/analyze-handwriting-clone', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ imageDataUrl: sourcePreviewDataUrl }),
+        signal: visionController.signal,
+      })
+        .then(async (res) => {
+          if (!res.ok) return;
+          const payload = await res.json();
+          if (payload?.aiEnhanced && payload?.hints) {
+            const refined = buildClonedHandwritingConfig({
+              fileName,
+              cleanedPageDataUrl,
+              sourcePreviewDataUrl,
+              metrics,
+              visionHints: payload.hints as VisionCloneStyleHints,
+              renderMode: params.renderMode ?? 'exact-page',
+            });
+            onRefined(refined);
+          }
+        })
+        .catch(() => {
+          // Deterministic canvas analysis already handles full cloning reliably
+        })
+        .finally(() => {
+          clearTimeout(visionTimer);
+        });
+    }
+
+    return initialConfig;
   } finally {
     if (objectUrl) URL.revokeObjectURL(objectUrl);
   }

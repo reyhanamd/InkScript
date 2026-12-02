@@ -278,7 +278,7 @@ export default function StepAnswers({
     let nextIndex = 0;
     let completed = 0;
     let fatalError: string | null = null;
-    const concurrency = Math.min(3, selectedQuestions.length);
+    const concurrency = Math.min(4, selectedQuestions.length);
 
     const runWorker = async () => {
       while (!controller.signal.aborted) {

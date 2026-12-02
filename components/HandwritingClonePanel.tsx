@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Sparkles,
   Upload,
@@ -34,23 +34,32 @@ export default function HandwritingClonePanel({
   const [processing, setProcessing] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
+  const settingsRef = useRef(settings);
+  useEffect(() => {
+    settingsRef.current = settings;
+  }, [settings]);
+  const activeCloneTokenRef = useRef(0);
+
   const clone = settings.clonedHandwriting;
   const isActive = Boolean(clone?.enabled);
 
-  const applyCloneConfig = (config: ClonedHandwritingConfig) => {
+  const applyCloneConfig = (
+    config: ClonedHandwritingConfig,
+    baseSettings: AssignmentSettings
+  ) => {
     onSettingsChange({
-      ...settings,
+      ...baseSettings,
       handwritingTemplateId: config.baseTemplateId,
       penColorOverride: null,
       showLeftMarginLine: config.hasLeftMarginRule,
       questionNumberStyle:
-        config.questionNumberStyle ?? settings.questionNumberStyle,
+        config.questionNumberStyle ?? baseSettings.questionNumberStyle,
       includeAnswerLabel:
         typeof config.includeAnswerLabel === 'boolean'
           ? config.includeAnswerLabel
-          : settings.includeAnswerLabel,
+          : baseSettings.includeAnswerLabel,
       highlightHeadings:
-        config.highlightHeadings ?? settings.highlightHeadings,
+        config.highlightHeadings ?? baseSettings.highlightHeadings,
       clonedHandwriting: config,
     });
   };
@@ -58,13 +67,28 @@ export default function HandwritingClonePanel({
   const handleRunClone = async (source: File | string, label?: string) => {
     setErrorMsg(null);
     setProcessing(true);
+    const token = ++activeCloneTokenRef.current;
     try {
       const result = await processHandwritingCloneSource({
         source,
         fileName: label,
-        renderMode: clone?.renderMode ?? 'exact-page',
+        renderMode: settingsRef.current.clonedHandwriting?.renderMode ?? 'exact-page',
+        onVisionRefined: (refined) => {
+          if (activeCloneTokenRef.current !== token) return;
+          const latest = settingsRef.current;
+          if (!latest.clonedHandwriting?.enabled) return;
+          applyCloneConfig(
+            {
+              ...refined,
+              renderMode: latest.clonedHandwriting.renderMode,
+            },
+            latest
+          );
+        },
       });
-      applyCloneConfig(result);
+      if (activeCloneTokenRef.current === token) {
+        applyCloneConfig(result, settingsRef.current);
+      }
     } catch {
       setErrorMsg(
         'Could not process that handwriting image. Please upload a clear PNG or JPG page.'
@@ -86,6 +110,7 @@ export default function HandwritingClonePanel({
   };
 
   const handleClearClone = () => {
+    activeCloneTokenRef.current++;
     onSettingsChange({
       ...settings,
       clonedHandwriting: null,
