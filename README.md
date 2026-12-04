@@ -4,18 +4,18 @@
 
 # InkScript — AI Assignment to Handwriting Studio
 
-**Turn assignment documents, question photos, and handwritten notes into authentic, print-ready handwritten notebook PDFs in real time.**
+**Turn assignment documents, question photos, and handwritten notes into authentic, photographed-quality handwritten notebook PDFs in real time.**
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-4F46E5.svg)](LICENSE)
 [![Next.js](https://img.shields.io/badge/Next.js-15.4-172033?logo=next.js)](package.json)
 [![React](https://img.shields.io/badge/React-19.2-2563EB?logo=react)](package.json)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.9-3178C6?logo=typescript)](tsconfig.json)
 [![Tailwind CSS](https://img.shields.io/badge/Tailwind_CSS-v4-0EA5E9?logo=tailwindcss)](app/globals.css)
-[![Unit Tests](https://img.shields.io/badge/Unit_Tests-34%2F34_Passing-16A34A.svg)](#testing--verification)
+[![Unit Tests](https://img.shields.io/badge/Unit_Tests-47%2F47_Passing-16A34A.svg)](#testing--verification)
 
 ---
 
-*25 Handwriting Styles · 23 Notebook Sheets · Instant Handwriting & Page Cloning · Optical Scan & PDF Filters · Streaming AI Answers*
+*33 Neural Handwriting Styles · 30 Real Notebook & Assignment Sheets · PyTorch IAM-OnDB Stroke Synthesis · Instant Handwriting & Page Cloning · Optical Scan & Searchable PDF Exports*
 
 </div>
 
@@ -26,9 +26,9 @@
 1. [Overview](#overview)
 2. [Key Features](#key-features)
 3. [Working Application Screenshots](#working-application-screenshots)
-4. [Reference-Based Handwriting System](#reference-based-handwriting-system)
-5. [Handwriting & Page Clone Engine](#handwriting--page-clone-engine)
-6. [Camera, Scan & PDF Formation Filters](#camera-scan--pdf-formation-filters)
+4. [Neural Stroke Synthesis & Contextual Realism Engine](#neural-stroke-synthesis--contextual-realism-engine)
+5. [Realistic Physical Sheet & Camera Engine](#realistic-physical-sheet--camera-engine)
+6. [Handwriting & Page Clone Engine](#handwriting--page-clone-engine)
 7. [Architecture & Project Structure](#architecture--project-structure)
 8. [API Routes Overview](#api-routes-overview)
 9. [Getting Started](#getting-started)
@@ -41,54 +41,55 @@
 
 ## Overview
 
-**InkScript** (`Assignment Studio`) is a full-stack Next.js 15 web application built for students, educators, and researchers who want typed or uploaded assignments converted into natural, realistic handwritten notebook pages — or want to restyle existing handwritten notes onto clean notebook templates with customized formatting.
+**InkScript** (`Assignment Studio`) is a full-stack Next.js 15 web application built for students, educators, and researchers who want typed documents, question PDFs, or images converted into genuinely realistic handwritten assignment pages — or want to restyle existing handwritten notes onto authentic notebook sheets.
 
-Instead of placing flat typed text over static images, InkScript features an HTML5 Canvas handwriting rendering engine paired with:
-- A **15-metric handwriting style analysis configuration** and **3 signature academic presets** (`Fine Cursive Assignment`, `Spacious Student Handwriting`, `Neat Blue Assignment Notes`)
-- An **instant real-time Handwriting & Page Clone Engine** that cleans ink/highlights off an uploaded sample sheet via pixel inpainting while matching ink color, stroke size, slant, and notebook rulings
-- **Organic human imperfections** including non-uniform margin drift, variable word spacing, natural strike-through mistakes and caret insertions (`^word`), and varied per-page fold creases
-- **Real-time AI streaming** for generating and structuring structured academic answers (`### headings`, bullet lists, circled numbers, arrow markers, handwritten code blocks, and mathematical equations)
-- **Camera, scan, and PDF formation filters** so exports look authentically photographed or app-scanned on paper
+Unlike tools that stamp flat cursive computer fonts over bright digital white backgrounds, InkScript combines a neural vector stroke synthesis engine, continuous handwriting motor dynamics, realistic physical sheet stock rendering, and clean searchable PDF export:
+
+- **33 Neural-Calibrated Handwriting Templates** modeled with a **15-metric style profile** (`lib/handwriting-analysis.ts`) and **IAM-OnDB PyTorch Handwriting Synthesis** stroke banks (`lib/neural-stroke-bank.ts`, `lib/neural-stroke-renderer.ts`)
+- **30 Authentic Physical Notebook & Assignment Sheets** with non-sterile matte paper reflectance, multi-scale cellulose pulp grain, subtle ruling ink bow, true-depth 2-hole/3-hole punches, metallic wire spirals, torn perforation teeth, printed `Topic / Date` and `Page No. / Date` stamps, underlying pad slivers, and per-page asymmetric desk lighting (`lib/paper-sheet-realism.ts`, `lib/notebook-paper.ts`)
+- **Contextual Glyph Variation & Continuous Motor Rhythm** (`lib/glyph-variation.ts`, `lib/writing-rhythm.ts`) using correlated AR(1) slant, size, spacing, and baseline waves so repeated words never look stamp-cloned
+- **Clean Academic Content & Math Engine** (`lib/content-processor.ts`) stripping raw Markdown/LaTeX symbols into readable academic notation (`O(log n)`, `x²`, `≤`, `→`, `λ`) with orphan-safe smart pagination (`lib/page-fitting.ts`)
+- **Instant Handwriting & Page Clone Engine** (`lib/handwriting-clone.ts`, `lib/handwriting-clone-browser.ts`) that inpaint-cleans any uploaded notebook photo in ~200ms while preserving its real sheet grain, ruling spacing, and ink style
+- **Searchable High-DPI PDF Exports** (`lib/pdf-export.ts`) embedding an aligned invisible selectable text layer underneath crisp page images
 
 ---
 
 ## Key Features
 
-- **Multi-Format Document Ingestion (`/workspace`)**: Upload **PDF** (both text-based and scanned via browser Tesseract OCR), **DOCX / DOC / ODT / RTF**, **TXT / MD / HTML**, or **PNG / JPG / WEBP** question photos parsed by Vision AI.
+- **Multi-Format Document Ingestion (`/workspace`)**: Upload **PDF** (text or scanned via browser Tesseract OCR), **DOCX / DOC / ODT / RTF**, **TXT / MD / HTML**, or **PNG / JPG / WEBP** question photos parsed by Vision AI.
 - **5-Step Guided Workspace**:
   1. **Upload** — Drag-and-drop file parser or paste questions directly with automatic subject, title, and target length inference.
-  2. **Questions** — Select/deselect individual questions or subquestions, assign marks, filter by source PDF page range, reorder, or re-arrange cleanly with AI.
-  3. **Answers** — Parallel streaming AI answer generation (`4x` concurrency), markdown structuring (`###`, `-`, `1.`, code blocks, `$math$`), manual live editing, and target word-length tuning.
-  4. **Handwriting** — Instant Handwriting & Page Clone uploader, 25 categorized handwriting templates, 23 notebook paper templates, and deterministic page-count fitting (`Auto`, `Exact`, `Min`, `Max`).
-  5. **Preview & Export** — Real-time `requestAnimationFrame`-coalesced canvas preview, customizable assignment title & student header (`Keep` / `Remove`), page number positioning & starting number, camera/scan filters, and high-DPI **PDF / PNG / Print / TXT** exports.
-- **Dedicated Handwriting & Page Restyler (`/restyle`)**: Upload photos or scanned PDFs of an existing handwritten assignment, OCR and structure them cleanly (or preserve exact wording), then rewrite onto a brand-new handwriting style, ink, paper sheet, or cloned page.
-- **25 Handwriting Styles (`/styles`)**: Filter across 10 handwriting categories (`Neat student handwriting`, `Cursive handwriting`, `Natural handwritten print`, `Compact handwriting`, etc.), live-preview custom text across 23 paper textures, star favorites, and swap pen ink presets.
-- **Local Assignment Vault (`/assignments`)**: Automatically debounced browser storage for drafts and completed assignments with instant search, inline rename, duplicate, direct PDF export, and delete.
-- **Persistent Preferences & Privacy Controls (`/settings`)**: Configure default language, answer length, paper size (`A4` / `Letter`), default handwriting/paper templates, and one-click local storage reset.
-- **Custom App Brand Icon & Dynamic Social Assets**: Branded InkScript SVG/raster mark (`public/inkscript-logo.jpg`) wired into Next.js App Router metadata routes (`app/icon.tsx`, `app/apple-icon.tsx`, `app/opengraph-image.tsx`).
+  2. **Questions** — Select/deselect individual questions or subquestions, edit marks, filter source PDF page ranges (`1, 3-5`), reorder, or arrange cleanly with AI.
+  3. **Answers** — Parallel streaming AI answer generation (`4x` concurrency), clean Markdown/LaTeX structuring (`###`, `-`, `1.`, code blocks, `$math$`), live editing, and target word-length tuning.
+  4. **Handwriting** — Instant Handwriting & Page Clone uploader, **Live Neural Synthesizer Lab**, 33 handwriting styles, 30 real paper sheets, and deterministic page-count fitting (`Auto`, `Exact`, `Min`, `Max`).
+  5. **Preview & Export** — Real-time `requestAnimationFrame`-coalesced preview, editable assignment title & student details (`Keep` / `Remove`), page number position & starting index, camera/scan filters, and **Searchable PDF / PNG / Print / TXT** export.
+- **Dedicated Handwriting & Page Restyler (`/restyle`)**: Upload photos or scanned PDFs of an existing handwritten assignment, extract/clean text in `Clean & structure` or `Exact wording` mode, and re-render onto a fresh sheet, ink color, or cloned template.
+- **33 Handwriting Templates (`/styles`)**: Filter across 10 academic categories, test live custom text across all 30 notebook paper templates, toggle ink presets, and star favorites.
+- **Local Assignment Vault (`/assignments`) & Settings (`/settings`)**: Automatic browser `localStorage` persistence with search, duplicate, inline rename, direct PDF export, default preferences, and one-click storage wipe.
+- **Custom App Icon & Dynamic Metadata**: Branded InkScript mark (`public/inkscript-logo.jpg`) wired into Next.js App Router icons and OpenGraph preview (`app/icon.tsx`, `app/apple-icon.tsx`, `app/opengraph-image.tsx`).
 
 ---
 
 ## Working Application Screenshots
 
-> All screenshots below were captured directly from the live running application (`http://localhost:3000`) at `1440×900` in headless Chromium.
+> All screenshots below were captured directly from the running application (`http://localhost:3000`) at `1440×900` in headless Chromium.
 
 ### 1. Landing Showcase (`/`)
-Clean editorial hero featuring live interactive handwritten sample switching (`Neat Student`, `Natural Cursive`, `Compact Notes`), 3-step workflow breakdown, and direct launch actions.
+Editorial hero featuring live interactive handwritten sample tabs (`Neat Student`, `Natural Cursive`, `Compact Notes`) rendered onto slightly-gray register, cream 3-hole, and university assignment sheets.
 
 ![InkScript Home Landing Showcase](docs/screenshots/doc-home.png)
 
 ---
 
 ### 2. Handwriting Template Library (`/styles`)
-Browse all **25 handwriting styles** (including the 3 reference-inspired academic presets), customize live sample text, swap pen inks, switch among 23 notebook papers, and inspect exact slant/join/heading metadata.
+Browse all **33 handwriting styles** across 10 categories, enter custom preview prose, swap pen inks, switch among **30 physical paper sheets**, and inspect slant/density specs.
 
 ![InkScript Handwriting Template Library](docs/screenshots/doc-styles.png)
 
 ---
 
 ### 3. Workspace Step 1 — Upload & Auto-Extraction (`/workspace`)
-Upload multi-format files or paste raw questions; title, subject, source page count, and question marks are extracted automatically.
+Upload multi-format files or paste raw assignment questions; title, subject, source page count, and question marks are parsed automatically.
 
 <details>
 <summary>View Empty Upload Dropzone & Populated Extraction State</summary>
@@ -106,42 +107,42 @@ Upload multi-format files or paste raw questions; title, subject, source page co
 ---
 
 ### 4. Workspace Step 2 — Question Organizer (`/workspace`)
-Toggle questions or nested subquestions (`4(a)`, `4(b)`), edit marks, filter source PDF pages (`1, 3-5`), add manual questions, or run AI question arrangement.
+Toggle questions or nested subquestions (`4(a)`, `4(b)`), edit marks, filter source PDF pages, add manual questions, or run AI question arrangement.
 
 ![Workspace Step 2 Questions](docs/screenshots/doc-workspace-questions.png)
 
 ---
 
 ### 5. Workspace Step 3 — Streaming AI Answer Editor (`/workspace`)
-Generate, edit, and regenerate structured academic answers with headings, bullet points, equations, and code snippets tailored to marks and target length.
+Generate, edit, and regenerate structured academic answers with headings, bullet points, equations, and code blocks calibrated to marks and length.
 
 ![Workspace Step 3 Answers](docs/screenshots/doc-workspace-answers.png)
 
 ---
 
-### 6. Workspace Step 4 — Handwriting Clone & Page Fitting (`/workspace`)
-Upload any handwritten page PNG/photo to clone its exact cleaned sheet and ink/ruling rhythm in ~200ms, or select from the 25 handwriting presets and exact page-count rules.
+### 6. Workspace Step 4 — Handwriting Styles, Real Sheets & Neural Lab (`/workspace`)
+Pick from 33 handwriting styles and 30 realistic sheet stocks, configure stroke neatness bias or open the **Live Neural Lab**, clone any uploaded page, and set output page-count constraints.
 
 ![Workspace Step 4 Handwriting & Clone](docs/screenshots/doc-workspace-handwriting.png)
 
 ---
 
-### 7. Workspace Step 5 — Live Preview, Realistic Presets, Filters & Export (`/workspace`)
+### 7. Workspace Step 5 — Real Assignment Sheet Previews & Camera Filters (`/workspace`)
 
-#### A. Exact Cloned Sheet Mode (`Exact uploaded page` + Authentic Cuts)
-Ink and cyan/yellow highlighter streaks are automatically inpainted off the user's uploaded notebook sheet while keeping its genuine paper folds, lighting, ruling pitch, and matched ballpoint ink.
+#### A. 2-Hole Punched Assignment Pad (`Fine Cursive Assignment`)
+Matte cool-gray pad stock with realistic dark-depth punched cutouts, rim highlights, double rose margin, double header rule, and organic nib stroke shading.
 
-![Workspace Step 5 Cloned Page Preview](docs/screenshots/doc-workspace-preview.png)
+![Workspace Step 5 2-Hole Punched Pad Preview](docs/screenshots/doc-workspace-preview.png)
 
-#### B. Reference Preset 3 (`Neat Blue Assignment Notes` + `Natural Phone Photo` Filter)
-Features neat royal-blue handwriting, cyan-highlighted headings, `Q1.`/`Ans.` margin cues, subtle organic caret corrections, camera grain/shadow lighting, and customizable header & page numbering.
+#### B. Slightly Gray Ruled Register (`Neat Blue Assignment Notes` + `Natural Phone Photo` Filter)
+Royal ballpoint blue ink (`#1E4499`), hand-swept light-cyan heading highlights, `Q1.`/`Ans.` margin cues, circled numbers (`①`, `②`), `Page No. : 01` stamp box, subtle directional phone-photo lighting shadow, and mild page tilt.
 
 ![Workspace Step 5 Neat Blue Phone Photo Preview](docs/screenshots/doc-workspace-preview-neat.png)
 
 ---
 
 ### 8. Dedicated Handwriting & Page Restyler (`/restyle`)
-Upload photos or a scanned PDF of an existing handwritten notebook assignment and transform its handwriting, paper stock, ink color, page numbers, folds, and scan appearance without mixing workflows.
+Upload existing handwritten notebook pages or PDFs and restyle their handwriting, paper sheet, ink, header metadata, page numbers, and scan appearance in a dedicated workflow.
 
 ![Handwriting & Page Restyler](docs/screenshots/doc-restyle.png)
 
@@ -155,29 +156,36 @@ Upload photos or a scanned PDF of an existing handwritten notebook assignment an
 
 ---
 
-## Reference-Based Handwriting System
+## Neural Stroke Synthesis & Contextual Realism Engine
 
-Every preset is backed by a reusable 15-metric `HandwritingStyleAnalysis` profile (`lib/handwriting-analysis.ts`) covering:
-1. Letter slant (`slantDegrees`)
-2. Letter height (`fontSize` & x-height ratio)
-3. Character width (`charWidthRatio`)
-4. Word spacing (`wordSpacingRatio`)
-5. Character spacing (`characterSpacing`)
-6. Line spacing (`lineSpacing`)
-7. Baseline consistency (`baselineVariation`)
-8. Stroke thickness (`penThickness`)
-9. Pen color (`penColor`)
-10. Letter connections (`joinStyle`: print, semi-cursive, cursive)
-11. Uppercase vs lowercase proportion
-12. Natural writing irregularities (drift, slant jitter, strike-cuts, caret insertions)
-13. Paragraph writing density (`compact`, `medium`, `spacious`)
-14. Heading appearance (underlined, double-underlined, light-cyan highlight stroke)
-15. Overall handwriting neatness
+InkScript upgrades computer-font rendering with authentic stroke synthesis and motor biomechanics:
 
-### Featured Reference-Inspired Presets
-- **Fine Cursive Assignment (`fine-cursive-assignment`)**: Fine slate-navy/blue-gray pen (`#243963`), slight rightward slant (`-2.6°`), connected lowercase curves, underlined headings, handwritten indented code blocks.
-- **Spacious Student Handwriting (`spacious-student`)**: Larger dark blue-charcoal script (`#1B253A`), wider word gaps and vertical rhythm, `1)` margin question numbers, open paragraph pacing.
-- **Neat Blue Assignment Notes (`neat-blue-notes`)**: Crisp royal ballpoint blue (`#1E4499`), distinct uppercase/lowercase proportions, light-cyan underlined heading highlights, circled point numbers (`①`, `②`, `③`), and `Q1.` / `Ans.` left-margin labels.
+1. **PyTorch IAM-OnDB Neural Stroke Engine (`lib/neural-stroke-bank.ts`, `lib/neural-stroke-renderer.ts`)**:
+   - Synthesizes continuous pen trajectories across 94 printable ASCII characters (`33..126`) with smooth Catmull-Rom / quadratic curves, natural entry/exit ligature tails, and **5 simulated pen nib types** (`ballpoint`, `fine-liner`, `gel`, `fountain`, `marker`).
+   - Supports interactive **Stroke Neatness / Bias (`0.40–2.00`)** plus an optional browser ONNX synthesis studio (`NeuralSynthesizerModal.tsx`) backed by `onnxruntime-web`.
+2. **Contextual Glyph Variation (`lib/glyph-variation.ts`)**:
+   - Assigns non-repeating structural stroke variants across frequent characters (`a, e, t, s, r, h, g, l, i, n, o, d, c, m, u, p`) using adjacent glyph memory so consecutive letters (e.g., `ll`, `ss`, `tt`, `ee`) never clone identical outlines.
+3. **Continuous Writing Rhythm (`lib/writing-rhythm.ts`)**:
+   - Correlated AR(1) motor state smoothly modulates letter height (`xHeightScale`), character width, slant drift, word spacing, and micro baseline undulation across whole words and phrases rather than random per-letter jitter.
+4. **15-Metric Reference Presets (`lib/handwriting-analysis.ts`)**:
+   - **Fine Cursive Assignment (`fine-cursive-assignment`)** — Fine slate-navy ink (`#243963`), `-2.6°` slant, connected lowercase strokes, handwritten code indentation.
+   - **Spacious Student Handwriting (`spacious-student`)** — Dark blue-charcoal (`#1B253A`), wider rhythmic pacing, `1)` margin markers.
+   - **Neat Blue Assignment Notes (`neat-blue-notes`)** — Royal blue ink (`#1E4499`), cyan highlighter sweeps, circled point badges (`① ② ③`), and `Q1.`/`Ans.` margin labels.
+
+---
+
+## Realistic Physical Sheet & Camera Engine
+
+Powered by `lib/paper-sheet-realism.ts`, `lib/notebook-paper.ts`, and `lib/handwriting-realism.ts`:
+
+- **30 Calibrated Real Sheet Templates (`PAPER_TEMPLATES`)**:
+  - **Academic & Register Sheets**: `University Assignment Sheet`, `2-Hole Punched Assignment Pad`, `Torn-Edge Spiral Assignment Pad`, `Slightly Gray Ruled Paper`, `Classroom A4 Ruled Register`, `Practical Notebook Page`, `Exam Answer Booklet`, `University Exam Bluebook`
+  - **Everyday Notebooks & Pads**: `Standard Ruled`, `Wide-Ruled Paper`, `College-Ruled Paper`, `Narrow-Ruled Paper`, `Light Cream Ruled`, `Light Blue Ruled`, `Loose-Leaf Binder Sheet`, `Spiral Notebook Page`, `Spiral Dot-Grid Journal`, `Classic Composition Notebook`, `Yellow Legal Pad`, `Cornell Notes Sheet`
+  - **Technical, Vintage & IAM Sheets**: `Plain White Paper` (matte A4 bond), `Graph Paper`, `Dotted Paper`, `Engineering Grid Pad`, `Millimeter Technical Sheet`, `Warm Vintage Sheet`, `Recycled Eco Paper`, `Textured Academic Linen`, `IAM Toolkit Canvas Grid`, `IAM Toolkit Script Sheet`
+- **Physical Details**: Multi-scale cellulose pulp mottling, curved fiber lint threads, offset-printed ruling ink halo & gentle horizontal bow wave, dark-backed binder hole cutouts with bevel edges, metallic wire shadows, serrated spiral tear notches, sewn charcoal composition spine, `Topic / Date` & `Page No. / Date` forms, and subtle right-edge underlying sheet stack slivers.
+- **7 Camera & Scan Presets + 4 PDF Formation Modes**:
+  - Presets: `Original Clean`, `CamScanner Clean`, `Natural Phone Photo`, `Flatbed Scanner PDF`, `B&W Photocopy (Xerox)`, `Warm Desk Lamp`, `Soft Aged Print`
+  - PDF Modes: `Clean Print PDF`, `Scanned PDF (App Scan)`, `Compact Portal PDF`, `Grayscale Scan PDF` — all embedding aligned invisible searchable PDF text.
 
 ---
 
@@ -186,32 +194,13 @@ Every preset is backed by a reusable 15-metric `HandwritingStyleAnalysis` profil
 Located across `lib/handwriting-clone.ts`, `lib/handwriting-clone-browser.ts`, and `components/HandwritingClonePanel.tsx`:
 
 1. **Instant Client-Side Pixel Analysis (~200ms)**:
-   - Measures dominant paper color and lifts dim camera paper cleanly (`normalizeCleanPaperHex`)
-   - Samples genuine pen ink color, stroke thickness, estimated character height, horizontal ruling pitch, and vertical left margin rule offset
-   - Runs `inpaintInkFromPagePixels` to strip previous handwritten ink, top-right date/page boxes, and cyan/yellow highlighter strokes while keeping authentic ruled lines and paper grain intact
+   - Samples genuine ink hex, stroke weight, estimated character scale, left margin rule offset, and horizontal ruling pitch, while normalizing dim camera paper safely (`normalizeCleanPaperHex`).
+   - Runs `inpaintInkFromPagePixels` to cleanly remove old handwriting, page boxes, and cyan/yellow highlighter strokes while keeping the original notebook lines and fiber grain intact.
 2. **Non-Blocking Vision AI Refinement**:
-   - Optionally calls `/api/nvidia/analyze-handwriting-clone` in the background to refine slant angle, cursive join style, and formatting cues without ever blocking UI interaction
+   - Optionally refines slant angle, join style, and academic cues via `/api/nvidia/analyze-handwriting-clone` without ever stalling user interaction.
 3. **Two Seamless Modes**:
-   - **Exact uploaded page**: Writes your new assignment directly onto the cleaned cloned notebook sheet aligned to its original rulings
-   - **Same page style**: Applies the extracted handwriting metrics, ink color, and matched ruled paper cleanly across unlimited print sheets
-
----
-
-## Camera, Scan & PDF Formation Filters
-
-Configured in `lib/handwriting-realism.ts` and `lib/pdf-export.ts`:
-
-- **7 Camera & Scan Presets**: `Original Clean`, `CamScanner Clean`, `Natural Phone Photo`, `Flatbed Scanner PDF`, `B&W Photocopy (Xerox)`, `Warm Desk Lamp`, `Soft Aged Print`
-- **Real-Time Filter Sliders**: Optical blur (`0–1.20 px`), directional page shadow (`0–100%`), paper/sensor grain (`0–100%`), contrast (`0.85–1.35×`), and per-page scan tilt
-- **4 PDF Formation Styles**:
-  - `Clean Print PDF` — High-resolution crisp archival export
-  - `Scanned PDF (App Scan)` — Balanced phone/app scanner look
-  - `Compact Portal PDF` — Optimized smaller file size for LMS/portal uploads
-  - `Grayscale Scan PDF` — Classic monochrome photocopier / scanner PDF
-- **Varied Human Realism**:
-  - **Mistakes & cuts**: Subtle or natural strike-through words and superscript `^caret` corrections placed only where horizontal line space permits
-  - **Paper folds**: Per-page deterministic fold locations (never folding every page at the exact same pixel) with realistic highlight/crease shading
-  - **Natural margin drift**: Subtle line-by-line horizontal wander so consecutive lines never start in an artificial ruler-straight computer column
+   - **Exact uploaded page**: Writes your generated assignment onto your cleaned photographed page aligned directly with its original rulings.
+   - **Same page style**: Applies extracted ink color, slant, scale, and matched ruled paper cleanly across unlimited pages.
 
 ---
 
@@ -220,44 +209,54 @@ Configured in `lib/handwriting-realism.ts` and `lib/pdf-export.ts`:
 ```text
 ├── app/
 │   ├── api/
-│   │   ├── documents/parse/        # In-memory PDF (unpdf), DOCX (mammoth), TXT/HTML/RTF parser
-│   │   └── nvidia/                 # Server-side AI routes (generate, analyze-questions, read-image,
-│   │                               #   analyze-handwriting-clone, restyle-handwriting, models)
-│   ├── assignments/                # Saved browser drafts manager
-│   ├── restyle/                    # Handwriting & Page Restyler route
-│   ├── settings/                   # Default formatting & privacy controls
-│   ├── styles/                     # 25-style Handwriting Template Library
-│   ├── workspace/                  # 5-step Assignment Workspace
-│   ├── icon.tsx / apple-icon.tsx   # Branded InkScript favicon & Apple touch icon
-│   ├── opengraph-image.tsx         # Dynamic OpenGraph social share card
-│   ├── layout.tsx                  # Root layout loading 21 SIL OFL handwriting font families
-│   └── page.tsx                    # Landing showcase
+│   │   ├── documents/parse/         # In-memory PDF (unpdf), DOCX (mammoth), TXT/HTML/RTF parser
+│   │   └── nvidia/                  # Server-side AI routes (generate, analyze-questions, read-image,
+│   │                                #   analyze-handwriting-clone, restyle-handwriting, models)
+│   ├── assignments/                 # Saved browser drafts manager
+│   ├── restyle/                     # Handwriting & Page Restyler route
+│   ├── settings/                    # Default formatting & privacy controls
+│   ├── styles/                      # 33-style Handwriting & 30-sheet Library
+│   ├── workspace/                   # 5-step Assignment Workspace
+│   ├── icon.tsx / apple-icon.tsx    # Branded InkScript favicon & Apple touch icon
+│   ├── opengraph-image.tsx          # Dynamic OpenGraph social share card
+│   ├── layout.tsx                   # Root layout loading 21 SIL OFL handwriting font families
+│   └── page.tsx                     # Landing showcase
 ├── components/
-│   ├── HandwritingClonePanel.tsx   # Upload & instant pixel-clean cloning UI
-│   ├── HandwrittenSamplePreview.tsx# Lazy IntersectionObserver style card renderer
-│   ├── TopNav.tsx / Footer.tsx     # Navigation + interactive About/Privacy/Terms/Help modals
-│   ├── restyler/                   # Restyler interactive client UI
-│   └── workspace/                  # StepUpload, StepQuestions, StepAnswers, StepHandwriting, StepPreview
-├── docs/screenshots/               # Verified application screenshots (1440×900)
+│   ├── HandwritingClonePanel.tsx    # Upload & instant pixel-clean cloning UI
+│   ├── HandwrittenSamplePreview.tsx # Lazy IntersectionObserver canvas preview renderer
+│   ├── HeroNotebookShowcase.tsx     # Interactive landing sheet switcher
+│   ├── NeuralSynthesizerModal.tsx   # Live ONNX/IAM Neural Stroke Lab modal
+│   ├── TopNav.tsx / Footer.tsx      # Navigation + interactive About/Privacy/Terms/Help modals
+│   ├── restyler/                    # Restyler interactive client UI
+│   └── workspace/                   # StepUpload, StepQuestions, StepAnswers, StepHandwriting, StepPreview
+├── docs/screenshots/                # Verified application screenshots (1440×900)
 ├── lib/
-│   ├── handwriting-analysis.ts     # 15-metric style analysis + reference presets
-│   ├── handwriting-clone.ts        # Pixel analysis, ink/highlighter inpainting & clone resolver
-│   ├── handwriting-clone-browser.ts# Non-blocking browser canvas clone pipeline
-│   ├── handwriting-realism.ts      # Line drift, mistakes/cuts, page folds, camera filters & PDF profiles
-│   ├── handwriting-renderer.ts     # Core HTML5 Canvas realistic handwriting & paper renderer
-│   ├── model-selection.ts          # Dynamic Vision & LLM model ranking/fallback chain
-│   ├── page-fitting.ts             # Exact glyph-width pagination & page-count constraint solver
-│   ├── page-numbering.ts           # Keep/remove & custom starting page numbers
-│   ├── pdf-export.ts               # jsPDF, high-DPI PNG, TXT & hidden-iframe print export
-│   ├── question-parser.ts          # Structured question/subquestion/marks extraction
-│   ├── restyler-utils.ts           # OCR cleanup & Markdown block builder for Restyler
-│   ├── storage.ts                  # Client-side localStorage persistence & preferences
-│   └── templates.ts                # 25 handwriting templates & 23 notebook paper definitions
+│   ├── content-processor.ts         # Markdown & LaTeX cleanup into clean academic notation
+│   ├── glyph-variation.ts           # Contextual glyph variants with consecutive-repeat prevention
+│   ├── handwriting-analysis.ts      # 15-metric style analysis + reference presets
+│   ├── handwriting-clone.ts         # Pixel analysis, ink/highlighter inpainting & clone resolver
+│   ├── handwriting-clone-browser.ts # Non-blocking browser canvas clone pipeline
+│   ├── handwriting-realism.ts       # Line drift, mistakes/cuts, page folds, camera filters & PDF profiles
+│   ├── handwriting-renderer.ts      # Core HTML5 Canvas realistic handwriting & ink halo renderer
+│   ├── model-selection.ts           # Dynamic Vision & LLM model ranking/fallback chain
+│   ├── neural-stroke-bank.ts        # 94-glyph IAM-OnDB vector trajectory stroke bank
+│   ├── neural-stroke-renderer.ts    # Continuous pen curve & nib pressure renderer
+│   ├── notebook-paper.ts            # Cellulose texture, offset rulings, punches, spirals & lighting
+│   ├── page-fitting.ts              # Orphan-safe pagination & page-count constraint solver
+│   ├── page-numbering.ts            # Keep/remove & custom starting page numbers
+│   ├── paper-sheet-realism.ts       # Asymmetric lighting, pad stack slivers & binder hole physics
+│   ├── pdf-export.ts                # Searchable jsPDF (invisible text layer), PNG, TXT & print export
+│   ├── question-parser.ts           # Structured question/subquestion/marks extraction
+│   ├── restyler-utils.ts            # OCR cleanup & Markdown block builder for Restyler
+│   ├── storage.ts                   # Client-side localStorage persistence & preferences
+│   ├── templates.ts                 # 33 handwriting templates & 30 realistic notebook paper definitions
+│   └── writing-rhythm.ts            # Correlated AR(1) slant, baseline & spacing motor engine
 ├── public/
-│   ├── inkscript-logo.jpg          # Brand logo & icon mark
-│   └── assets/aistudio/            # Sample handwritten assignment references
-├── LICENSE                         # MIT License
-└── .env.example                    # Environment variable template
+│   ├── inkscript-logo.jpg           # Brand logo & icon mark
+│   ├── models/ / ort/               # Client-side ONNX synthesis weights & WASM runtime assets
+│   └── assets/aistudio/             # Reference handwritten assignment pages
+├── LICENSE                          # MIT License
+└── .env.example                     # Environment variable template
 ```
 
 ---
@@ -312,10 +311,10 @@ npm run start
 
 ## Testing & Verification
 
-InkScript includes an automated unit test suite (`node:test` via `tsx`) covering style analysis, pixel cleaning/inpainting, margin drift, strike-cut planning, fold variation, camera/PDF profiles, question parsing, model fallback logic, page numbering, and pagination:
+InkScript includes **47 automated unit tests** (`node:test` via `tsx`) covering contextual glyph variation, continuous AR(1) motor rhythm, neural stroke rendering, clean Markdown/LaTeX processing, physical paper reflectance & lighting, pixel inpainting, margin drift, strike-cut planning, fold variation, camera/PDF profiles, question parsing, model fallback logic, page numbering, searchable PDF generation, and orphan-safe pagination:
 
 ```bash
-# Run all 34 unit tests
+# Run all 47 unit tests
 npx --yes tsx --test lib/*.test.ts
 
 # Run ESLint validation
@@ -343,11 +342,11 @@ npm run build
 ================================================================================
                         OPEN SOURCE LICENSE CERTIFICATE
 ================================================================================
-  Software       : InkScript — AI Assignment to Handwriting Studio
-  License Type   : MIT License (SPDX: MIT)
-  Copyright Year : 2026
+  Software        : InkScript — AI Assignment to Handwriting Studio
+  License Type    : MIT License (SPDX: MIT)
+  Copyright Year  : 2026
   Copyright Holder: Rehan Ahmad (rehan515ahmad@gmail.com | @reyhanamd)
-  Status         : Approved Open Source Initiative (OSI) Permissive License
+  Status          : Approved Open Source Initiative (OSI) Permissive License
 ================================================================================
 ```
 
@@ -363,10 +362,12 @@ This software is released under the **MIT License** — see the [`LICENSE`](LICE
 
 ### Typography & Library Attribution Certificates
 
+- **Handwriting Synthesis Architecture Credit (MIT License)**:
+  Neural stroke trajectory modeling and IAM-OnDB calibration inspired by [`X-rayLaser/pytorch-handwriting-synthesis-toolkit`](https://github.com/X-rayLaser/pytorch-handwriting-synthesis-toolkit) (MIT License).
 - **Handwriting Typography (SIL Open Font License 1.1 — OFL)**:
   All 21 handwriting font families loaded via `next/font/google` in `app/layout.tsx` (`Caveat`, `Patrick Hand`, `Kalam`, `Indie Flower`, `Shadows Into Light`, `Architects Daughter`, `Gloria Hallelujah`, `Homemade Apple`, `Reenie Beanie`, `Satisfy`, `Handlee`, `Sedgwick Ave`, `Edu NSW ACT Foundation`, `Bad Script`, `Coming Soon`, `Dancing Script`, `Just Another Hand`, `Covered By Your Grace`, `Nothing You Could Do`, `Mali`, `Courgette`) alongside UI fonts (`Plus Jakarta Sans`, `DM Sans`, `JetBrains Mono`) are licensed under the **SIL Open Font License, Version 1.1**, certifying free commercial, personal, and academic PDF embedding.
 - **Core Open-Source Packages**:
-  - `Next.js`, `React`, `Tailwind CSS`, `Motion`, `jsPDF`, `pdfjs-dist`, `unpdf` — **MIT / Apache-2.0**
+  - `Next.js`, `React`, `Tailwind CSS`, `Motion`, `jsPDF`, `pdfjs-dist`, `unpdf`, `onnxruntime-web` — **MIT / Apache-2.0**
   - `Tesseract.js` — **Apache-2.0**
   - `Lucide React` — **ISC**
   - `Mammoth` — **BSD-2-Clause**

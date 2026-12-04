@@ -4,9 +4,9 @@ import React, { useState } from 'react';
 import HandwrittenSamplePreview from './HandwrittenSamplePreview';
 
 const HERO_PRESETS = [
-  { id: 'neat-student', label: 'Neat Student', paperId: 'standard-ruled' },
+  { id: 'neat-student', label: 'Neat Student', paperId: 'slightly-gray-ruled' },
   { id: 'natural-cursive', label: 'Natural Cursive', paperId: 'cream-notebook' },
-  { id: 'compact-notes', label: 'Compact Notes', paperId: 'college-ruled' },
+  { id: 'compact-notes', label: 'Compact Notes', paperId: 'assignment-sheet' },
 ];
 
 export default function HeroNotebookShowcase() {

@@ -1157,7 +1157,7 @@ function renderAssignmentHeaderZone(
       drawHandwrittenTextLine(
         ctx,
         titleStr,
-        boxX + 42,
+        boxX + 47,
         boxY + 18,
         template,
         fontFamily,
@@ -1165,7 +1165,7 @@ function renderAssignmentHeaderZone(
         rng,
         {
           fontSizeScale: 0.84,
-          lineWidthPx: boxW - 195,
+          lineWidthPx: boxW - 200,
           inkVariation,
           strokeEngine,
           neuralBias,
@@ -1177,7 +1177,7 @@ function renderAssignmentHeaderZone(
       drawHandwrittenTextLine(
         ctx,
         titleStr,
-        boxX + 42,
+        boxX + 47,
         boxY + 18,
         template,
         fontFamily,

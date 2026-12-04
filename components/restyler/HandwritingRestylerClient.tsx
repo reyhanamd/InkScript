@@ -1560,7 +1560,7 @@ export default function HandwritingRestylerClient() {
           )}
 
           {/* Rendered Handwritten Canvas */}
-          <div className="flex justify-center overflow-auto py-1">
+          <div className="flex justify-center overflow-auto rounded-xl border border-[#E2E8F0] bg-[#EDF0F4]/70 p-3 sm:p-5">
             <canvas
               ref={canvasRef}
               data-testid="restyle-preview-canvas"
@@ -1570,7 +1570,7 @@ export default function HandwritingRestylerClient() {
                 maxWidth: '100%',
                 height: 'auto',
               }}
-              className="border border-[#E2E8F0] bg-white shadow-sm"
+              className="border border-[#CBD5E1]/80 bg-[#F8F7F3] shadow-[0_14px_32px_-12px_rgba(15,23,42,0.22),0_3px_10px_-2px_rgba(15,23,42,0.1)]"
             />
           </div>
 
