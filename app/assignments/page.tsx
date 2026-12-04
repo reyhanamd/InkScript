@@ -88,7 +88,10 @@ export default function MyAssignmentsPage() {
         record.settings
       );
       await ensureTemplateFontLoaded(resolved.template);
-      const measureFn = createCanvasTextMeasurer(resolved.template);
+      const measureFn = createCanvasTextMeasurer(
+        resolved.template,
+        record.settings
+      );
       const blocks = buildAssignmentBlocks(
         record.questions,
         record.answers,

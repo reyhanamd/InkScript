@@ -7,9 +7,15 @@ import {
   AlertTriangle,
   CheckCircle2,
   SlidersHorizontal,
+  PenTool,
 } from 'lucide-react';
 import HandwrittenSamplePreview from '@/components/HandwrittenSamplePreview';
 import HandwritingClonePanel from '@/components/HandwritingClonePanel';
+import NeuralSynthesizerModal from '@/components/NeuralSynthesizerModal';
+import {
+  resolveActiveNeuralBias,
+  resolveActiveStrokeEngine,
+} from '@/lib/handwriting-renderer';
 import {
   HANDWRITING_CATEGORIES,
   HANDWRITING_TEMPLATES,
@@ -34,6 +40,7 @@ import {
   PageSize,
   PaperWearMode,
   PdfFormationMode,
+  StrokeEngineMode,
 } from '@/lib/types';
 import {
   loadFavoriteTemplateIds,
@@ -61,6 +68,7 @@ export default function StepHandwriting({
   const [favorites, setFavorites] = useState<string[]>([]);
   const [showAdvancedPageSettings, setShowAdvancedPageSettings] =
     useState(false);
+  const [showNeuralModal, setShowNeuralModal] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -229,6 +237,8 @@ export default function StepHandwriting({
                         onSettingsChange({
                           ...settings,
                           handwritingTemplateId: tpl.id,
+                          strokeEngineMode: undefined,
+                          neuralBias: undefined,
                           questionNumberPlacement: undefined,
                           questionNumberStyle: undefined,
                           includeAnswerLabel: undefined,
@@ -455,6 +465,84 @@ export default function StepHandwriting({
               </span>
             </label>
           </div>
+
+          {(() => {
+            const activeTpl = getHandwritingTemplate(
+              settings.handwritingTemplateId
+            );
+            const activeEngine = resolveActiveStrokeEngine(activeTpl, settings);
+            const activeBias = resolveActiveNeuralBias(activeTpl, settings);
+            return (
+              <div className="mt-5 grid grid-cols-1 gap-4 border-t border-[#E2E8F0] pt-4 sm:grid-cols-12">
+                <div className="sm:col-span-5">
+                  <label
+                    htmlFor="hw-stroke-engine"
+                    className="block text-xs font-medium text-[#64748B]"
+                  >
+                    Handwriting stroke engine
+                  </label>
+                  <select
+                    id="hw-stroke-engine"
+                    value={settings.strokeEngineMode ?? 'auto'}
+                    onChange={(e) =>
+                      onSettingsChange({
+                        ...settings,
+                        strokeEngineMode: e.target.value as StrokeEngineMode,
+                      })
+                    }
+                    className="mt-1 w-full rounded-lg border border-[#E2E8F0] bg-white px-3 py-2 text-sm text-[#172033] focus:border-[#4F46E5] focus:outline-none"
+                  >
+                    <option value="auto">
+                      Style default ({activeTpl.strokeEngine === 'neural-iam' ? 'IAM Neural' : 'Font Ink'})
+                    </option>
+                    <option value="neural-iam">
+                      IAM Neural Strokes (Vector trajectories + nib bleed)
+                    </option>
+                    <option value="font">
+                      Classic Font Ink (Curated cursive fonts)
+                    </option>
+                  </select>
+                </div>
+
+                <div className="sm:col-span-4">
+                  <label
+                    htmlFor="hw-neural-bias"
+                    className="block text-xs font-medium text-[#64748B] tabular-nums"
+                  >
+                    Stroke neatness / bias ({activeBias.toFixed(2)})
+                  </label>
+                  <input
+                    id="hw-neural-bias"
+                    type="range"
+                    min={0.4}
+                    max={2.0}
+                    step={0.05}
+                    value={activeBias}
+                    onChange={(e) =>
+                      onSettingsChange({
+                        ...settings,
+                        strokeEngineMode:
+                          settings.strokeEngineMode ?? activeEngine,
+                        neuralBias: Number(e.target.value),
+                      })
+                    }
+                    className="mt-2.5 w-full accent-[#4F46E5]"
+                  />
+                </div>
+
+                <div className="flex items-end sm:col-span-3">
+                  <button
+                    type="button"
+                    onClick={() => setShowNeuralModal(true)}
+                    className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-[#E2E8F0] bg-white px-3 py-2 text-xs font-medium text-[#4F46E5] hover:bg-indigo-50/70"
+                  >
+                    <PenTool className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Live Neural Lab</span>
+                  </button>
+                </div>
+              </div>
+            );
+          })()}
         </section>
 
         {/* Assignment Header Details & Academic Formatting */}
@@ -1359,6 +1447,26 @@ export default function StepHandwriting({
           </button>
         </div>
       </aside>
+
+      <NeuralSynthesizerModal
+        open={showNeuralModal}
+        onClose={() => setShowNeuralModal(false)}
+        initialBias={resolveActiveNeuralBias(
+          getHandwritingTemplate(settings.handwritingTemplateId),
+          settings
+        )}
+        initialInkColor={
+          settings.penColorOverride ||
+          getHandwritingTemplate(settings.handwritingTemplateId).penColor
+        }
+        onApplyToAssignment={(chosenBias) =>
+          onSettingsChange({
+            ...settings,
+            strokeEngineMode: 'neural-iam',
+            neuralBias: chosenBias,
+          })
+        }
+      />
     </div>
   );
 }

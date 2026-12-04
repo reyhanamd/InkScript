@@ -18,6 +18,15 @@ export type HumanMistakesMode = 'none' | 'subtle' | 'realistic';
 
 export type PaperWearMode = 'clean' | 'subtle' | 'creased';
 
+export type StrokeEngineMode = 'auto' | 'neural-iam' | 'font';
+
+export type PenTipType =
+  | 'ballpoint'
+  | 'fine-liner'
+  | 'gel'
+  | 'fountain'
+  | 'marker';
+
 export type PageFilterPreset =
   | 'none'
   | 'camscanner'
@@ -94,6 +103,12 @@ export interface HandwritingTemplate {
   recommendedPaperId?: string;
   formattingPreset?: HandwritingFormattingPreset;
   styleAnalysis?: HandwritingStyleAnalysis;
+  strokeEngine?: 'font' | 'neural-iam';
+  neuralBias?: number;
+  penTip?: PenTipType;
+  charWidthScale?: number;
+  xHeightScale?: number;
+  writerVariantSeed?: number;
 }
 
 export type PaperPattern =
@@ -118,7 +133,11 @@ export type PaperPattern =
   | 'loose-leaf'
   | 'spiral'
   | 'recycled'
-  | 'linen';
+  | 'linen'
+  | 'iam-grid'
+  | 'iam-script'
+  | 'composition'
+  | 'bluebook';
 
 export type PageNumberPosition =
   | 'top-right'
@@ -244,6 +263,8 @@ export interface AssignmentSettings {
   filterNoise?: number;
   filterPageTilt?: boolean;
   pdfFormationMode?: PdfFormationMode;
+  strokeEngineMode?: StrokeEngineMode;
+  neuralBias?: number;
   clonedHandwriting?: ClonedHandwritingConfig | null;
 }
 

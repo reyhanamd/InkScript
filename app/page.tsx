@@ -11,6 +11,7 @@ import {
 import TopNav from '@/components/TopNav';
 import Footer from '@/components/Footer';
 import HeroNotebookShowcase from '@/components/HeroNotebookShowcase';
+import { HANDWRITING_TEMPLATES, PAPER_TEMPLATES } from '@/lib/templates';
 
 const STEPS = [
   {
@@ -23,7 +24,7 @@ const STEPS = [
     number: '02.',
     title: 'Customize handwriting',
     description:
-      'Generate structured answers automatically or edit text directly. Choose from 25 handwriting styles, 23 paper templates, and an exact page count.',
+      `Generate structured answers automatically or edit text directly. Choose from ${HANDWRITING_TEMPLATES.length} neural handwriting styles, ${PAPER_TEMPLATES.length} paper templates, and an exact page count.`,
   },
   {
     number: '03.',
@@ -50,7 +51,7 @@ const FEATURES = [
     icon: PenTool,
     title: 'Multiple handwriting styles',
     description:
-      'Browse 25 authentic handwriting templates across 10 categories—from reference-inspired student notes to natural flowing cursive.',
+      `Browse ${HANDWRITING_TEMPLATES.length} authentic neural handwriting templates across 10 categories—from reference-inspired student notes to IAM-OnDB flowing cursive.`,
   },
   {
     icon: Layers,

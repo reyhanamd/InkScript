@@ -3,6 +3,7 @@
 import React, { useState } from 'react';
 import Image from 'next/image';
 import { X } from 'lucide-react';
+import { HANDWRITING_TEMPLATES, PAPER_TEMPLATES } from '@/lib/templates';
 
 type FooterSection = 'About' | 'Privacy' | 'Terms' | 'Contact' | 'Help' | null;
 
@@ -14,7 +15,7 @@ const FOOTER_CONTENT: Record<
     title: 'About InkScript',
     body: [
       'InkScript turns typed or uploaded assignment questions into clean, print-ready handwritten-style PDFs.',
-      'It combines document parsing (PDF, DOCX, TXT, and scanned OCR), automatic AI answer generation, 25 genuine handwriting styles, 23 notebook templates, and deterministic page fitting.',
+      `It combines document parsing (PDF, DOCX, TXT, and scanned OCR), automatic AI answer generation, ${HANDWRITING_TEMPLATES.length} genuine handwriting styles, ${PAPER_TEMPLATES.length} notebook templates, and deterministic page fitting.`,
     ],
   },
   Privacy: {

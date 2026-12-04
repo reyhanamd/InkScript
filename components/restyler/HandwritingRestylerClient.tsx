@@ -30,6 +30,7 @@ import {
   PaperWearMode,
   ParsedDocumentResponse,
   PdfFormationMode,
+  StrokeEngineMode,
 } from '@/lib/types';
 import {
   DEFAULT_ASSIGNMENT_SETTINGS,
@@ -50,6 +51,8 @@ import {
   createCanvasTextMeasurer,
   ensureTemplateFontLoaded,
   renderPageToCanvas,
+  resolveActiveNeuralBias,
+  resolveActiveStrokeEngine,
 } from '@/lib/handwriting-renderer';
 import { getDisplayPageNumberInfo } from '@/lib/page-numbering';
 import {
@@ -182,7 +185,7 @@ export default function HandwritingRestylerClient() {
       notesText.trim() ||
       'Upload handwritten assignment photos or a scanned PDF on the left—or click "Load sample notes"—to preview your rewritten handwritten pages here.';
     const blocks = buildRestyledDocumentBlocks(bodyText, formatting);
-    const measureFn = createCanvasTextMeasurer(resolvedClone.template);
+    const measureFn = createCanvasTextMeasurer(resolvedClone.template, settings);
     return evaluatePageFit(
       blocks,
       resolvedClone.template,
@@ -602,6 +605,8 @@ export default function HandwritingRestylerClient() {
       handwritingTemplateId: templateId,
       paperTemplateId: nextTpl.recommendedPaperId || prev.paperTemplateId,
       penColorOverride: null,
+      strokeEngineMode: undefined,
+      neuralBias: undefined,
       questionNumberPlacement: undefined,
       questionNumberStyle: undefined,
       includeAnswerLabel: undefined,
@@ -980,6 +985,66 @@ export default function HandwritingRestylerClient() {
                 ))}
               </select>
             </div>
+
+            {(() => {
+              const activeEngine = resolveActiveStrokeEngine(template, settings);
+              const activeBias = resolveActiveNeuralBias(template, settings);
+              return (
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div>
+                    <label
+                      htmlFor="restyle-stroke-engine"
+                      className="block text-[11px] font-medium text-[#64748B]"
+                    >
+                      Stroke engine
+                    </label>
+                    <select
+                      id="restyle-stroke-engine"
+                      value={settings.strokeEngineMode ?? 'auto'}
+                      onChange={(e) =>
+                        setSettings((prev) => ({
+                          ...prev,
+                          strokeEngineMode: e.target.value as StrokeEngineMode,
+                        }))
+                      }
+                      className="mt-1 w-full rounded-lg border border-[#E2E8F0] bg-white px-2 py-1.5 text-xs text-[#172033]"
+                    >
+                      <option value="auto">
+                        Auto ({template.strokeEngine === 'neural-iam' ? 'IAM Neural' : 'Font'})
+                      </option>
+                      <option value="neural-iam">IAM Neural Strokes</option>
+                      <option value="font">Classic Font Ink</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="restyle-neural-bias"
+                      className="block text-[11px] font-medium text-[#64748B] tabular-nums"
+                    >
+                      Stroke neatness ({activeBias.toFixed(2)})
+                    </label>
+                    <input
+                      id="restyle-neural-bias"
+                      type="range"
+                      min={0.4}
+                      max={2.0}
+                      step={0.05}
+                      value={activeBias}
+                      onChange={(e) =>
+                        setSettings((prev) => ({
+                          ...prev,
+                          strokeEngineMode:
+                            prev.strokeEngineMode ?? activeEngine,
+                          neuralBias: Number(e.target.value),
+                        }))
+                      }
+                      className="mt-2 w-full accent-[#4F46E5]"
+                    />
+                  </div>
+                </div>
+              );
+            })()}
 
             <div>
               <label

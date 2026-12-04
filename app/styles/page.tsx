@@ -2,15 +2,17 @@
 
 import React, { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
-import { Heart, Search, Check, ArrowRight } from 'lucide-react';
+import { Heart, Search, Check, ArrowRight, PenTool } from 'lucide-react';
 import TopNav from '@/components/TopNav';
 import Footer from '@/components/Footer';
 import HandwrittenSamplePreview from '@/components/HandwrittenSamplePreview';
+import NeuralSynthesizerModal from '@/components/NeuralSynthesizerModal';
 import {
   HANDWRITING_CATEGORIES,
   HANDWRITING_TEMPLATES,
   PAPER_TEMPLATES,
   PEN_INK_PRESETS,
+  getHandwritingTemplate,
 } from '@/lib/templates';
 import { deriveStyleAnalysis } from '@/lib/handwriting-analysis';
 import {
@@ -29,6 +31,7 @@ export default function HandwritingLibraryPage() {
   const [penColor, setPenColor] = useState<string | null>(null);
   const [favorites, setFavorites] = useState<string[]>([]);
   const [selectedStyleId, setSelectedStyleId] = useState('neat-student');
+  const [neuralModalOpen, setNeuralModalOpen] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -84,13 +87,23 @@ export default function HandwritingLibraryPage() {
               them on any notebook paper before opening the workspace.
             </p>
           </div>
-          <Link
-            href={`/workspace?style=${encodeURIComponent(selectedStyleId)}`}
-            className="inline-flex items-center gap-2 rounded-lg bg-[#4F46E5] px-4 py-2.5 text-sm font-medium text-white hover:bg-[#4338CA] whitespace-nowrap shrink-0"
-          >
-            <span>Use selected style</span>
-            <ArrowRight className="h-4 w-4" aria-hidden="true" />
-          </Link>
+          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => setNeuralModalOpen(true)}
+              className="inline-flex items-center gap-2 rounded-lg border border-[#E2E8F0] bg-white px-3.5 py-2.5 text-sm font-medium text-[#4F46E5] hover:bg-indigo-50/70 whitespace-nowrap"
+            >
+              <PenTool className="h-4 w-4" aria-hidden="true" />
+              <span>Test Live Neural LSTM</span>
+            </button>
+            <Link
+              href={`/workspace?style=${encodeURIComponent(selectedStyleId)}`}
+              className="inline-flex items-center gap-2 rounded-lg bg-[#4F46E5] px-4 py-2.5 text-sm font-medium text-white hover:bg-[#4338CA] whitespace-nowrap"
+            >
+              <span>Use selected style</span>
+              <ArrowRight className="h-4 w-4" aria-hidden="true" />
+            </Link>
+          </div>
         </div>
 
         {/* Open Customization Strip (no outer box) */}
@@ -387,6 +400,17 @@ export default function HandwritingLibraryPage() {
       </main>
 
       <Footer />
+
+      <NeuralSynthesizerModal
+        open={neuralModalOpen}
+        onClose={() => setNeuralModalOpen(false)}
+        initialBias={
+          getHandwritingTemplate(selectedStyleId).neuralBias ?? 1.4
+        }
+        initialInkColor={
+          penColor || getHandwritingTemplate(selectedStyleId).penColor
+        }
+      />
     </div>
   );
 }

@@ -1,9 +1,10 @@
 import type { Metadata } from 'next';
+import { HANDWRITING_TEMPLATES, PAPER_TEMPLATES } from '@/lib/templates';
 
 export const metadata: Metadata = {
   title: 'Handwriting Styles Library',
   description:
-    'Preview 25 realistic handwriting styles across 23 notebook paper templates with live ink customization.',
+    `Preview ${HANDWRITING_TEMPLATES.length} realistic handwriting styles across ${PAPER_TEMPLATES.length} notebook paper templates with live ink customization.`,
 };
 
 export default function StylesLayout({

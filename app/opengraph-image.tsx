@@ -1,6 +1,7 @@
 import { ImageResponse } from 'next/og';
 import fs from 'node:fs';
 import path from 'node:path';
+import { HANDWRITING_TEMPLATES, PAPER_TEMPLATES } from '@/lib/templates';
 
 export const size = {
   width: 1200,
@@ -80,7 +81,7 @@ export default function OpenGraphImage() {
             Turn your assignments into handwritten pages.
           </div>
           <div style={{ fontSize: 26, color: '#64748B', lineHeight: 1.4 }}>
-            25 authentic handwriting styles, 23 notebook paper templates, AI answers, and print-ready PDF export.
+            {`${HANDWRITING_TEMPLATES.length} authentic handwriting styles, ${PAPER_TEMPLATES.length} notebook paper templates, AI answers, and print-ready PDF export.`}
           </div>
         </div>
       </div>

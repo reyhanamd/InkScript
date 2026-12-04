@@ -177,7 +177,10 @@ function WorkspaceContent() {
       assignment.answers,
       formatting
     );
-    const measureFn = createCanvasTextMeasurer(resolvedClone.template);
+    const measureFn = createCanvasTextMeasurer(
+      resolvedClone.template,
+      assignment.settings
+    );
     return evaluatePageFit(
       blocks,
       resolvedClone.template,

@@ -200,7 +200,7 @@ export default function HandwrittenSamplePreview({
       const renderSample = async () => {
         await ensureTemplateFontLoaded(template);
         if (!active) return;
-        const measureFn = createCanvasTextMeasurer(template);
+        const measureFn = createCanvasTextMeasurer(template, settings);
         const pages = paginateBlocks(blocks, geometry, template, measureFn);
         const firstPage = pages[0];
         await renderPageToCanvas(

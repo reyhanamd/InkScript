@@ -28,6 +28,7 @@ import {
   PaperWearMode,
   PdfFormationMode,
   QuestionItem,
+  StrokeEngineMode,
 } from '@/lib/types';
 import { getDisplayPageNumberInfo } from '@/lib/page-numbering';
 import {
@@ -46,6 +47,8 @@ import { PageGeometry, PagePlan } from '@/lib/page-fitting';
 import {
   PageRenderCache,
   renderPageToCanvas,
+  resolveActiveNeuralBias,
+  resolveActiveStrokeEngine,
 } from '@/lib/handwriting-renderer';
 import {
   downloadAnswerText,
@@ -522,6 +525,8 @@ export default function StepPreview({
                   onSettingsChange({
                     ...settings,
                     handwritingTemplateId: e.target.value,
+                    strokeEngineMode: undefined,
+                    neuralBias: undefined,
                     questionNumberPlacement: undefined,
                     questionNumberStyle: undefined,
                     includeAnswerLabel: undefined,
@@ -539,6 +544,66 @@ export default function StepPreview({
                 ))}
               </select>
             </div>
+
+            {(() => {
+              const activeEngine = resolveActiveStrokeEngine(template, settings);
+              const activeBias = resolveActiveNeuralBias(template, settings);
+              return (
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div>
+                    <label
+                      htmlFor="preview-stroke-engine"
+                      className="block text-[11px] font-medium text-[#64748B]"
+                    >
+                      Stroke engine
+                    </label>
+                    <select
+                      id="preview-stroke-engine"
+                      value={settings.strokeEngineMode ?? 'auto'}
+                      onChange={(e) =>
+                        onSettingsChange({
+                          ...settings,
+                          strokeEngineMode: e.target.value as StrokeEngineMode,
+                        })
+                      }
+                      className="mt-1 w-full rounded-lg border border-[#E2E8F0] bg-white px-2 py-1.5 text-xs text-[#172033]"
+                    >
+                      <option value="auto">
+                        Auto ({template.strokeEngine === 'neural-iam' ? 'IAM Neural' : 'Font'})
+                      </option>
+                      <option value="neural-iam">IAM Neural Strokes</option>
+                      <option value="font">Classic Font Ink</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="preview-neural-bias"
+                      className="block text-[11px] font-medium text-[#64748B] tabular-nums"
+                    >
+                      Stroke neatness ({activeBias.toFixed(2)})
+                    </label>
+                    <input
+                      id="preview-neural-bias"
+                      type="range"
+                      min={0.4}
+                      max={2.0}
+                      step={0.05}
+                      value={activeBias}
+                      onChange={(e) =>
+                        onSettingsChange({
+                          ...settings,
+                          strokeEngineMode:
+                            settings.strokeEngineMode ?? activeEngine,
+                          neuralBias: Number(e.target.value),
+                        })
+                      }
+                      className="mt-2 w-full accent-[#4F46E5]"
+                    />
+                  </div>
+                </div>
+              );
+            })()}
 
             <div>
               <label

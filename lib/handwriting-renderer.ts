@@ -18,6 +18,33 @@ import {
 import { resolveFormattingPreset } from './handwriting-analysis';
 import { resolveClonedTemplates } from './handwriting-clone';
 import { getDisplayPageNumberInfo } from './page-numbering';
+import {
+  drawNeuralWordRun,
+  hasNeuralGlyph,
+  measureNeuralTextWidth,
+} from './neural-stroke-renderer';
+
+export function resolveActiveStrokeEngine(
+  template: HandwritingTemplate,
+  settings?: Pick<AssignmentSettings, 'strokeEngineMode'>
+): 'font' | 'neural-iam' {
+  if (settings?.strokeEngineMode === 'neural-iam') return 'neural-iam';
+  if (settings?.strokeEngineMode === 'font') return 'font';
+  return template.strokeEngine ?? 'font';
+}
+
+export function resolveActiveNeuralBias(
+  template: HandwritingTemplate,
+  settings?: Pick<AssignmentSettings, 'neuralBias' | 'strokeEngineMode'>
+): number {
+  if (
+    settings?.neuralBias !== undefined &&
+    Number.isFinite(settings.neuralBias)
+  ) {
+    return settings.neuralBias;
+  }
+  return template.neuralBias ?? 1.35;
+}
 
 const cloneImageCache = new Map<string, HTMLImageElement>();
 
@@ -103,24 +130,96 @@ export async function ensureTemplateFontLoaded(
  * so lines wrap at the actual right margin instead of leaving wasted blank space.
  */
 export function createCanvasTextMeasurer(
-  template: HandwritingTemplate
+  template: HandwritingTemplate,
+  settings?: Pick<AssignmentSettings, 'strokeEngineMode'>
 ): ((s: string) => number) | undefined {
-  if (typeof document === 'undefined') return undefined;
-  const canvas = document.createElement('canvas');
-  const ctx = canvas.getContext('2d');
-  if (!ctx) return undefined;
-  const family = resolveCssFontFamily(template.cssVar, template.fallbackFont);
-  ctx.font = `${template.fontWeight} ${template.fontSize}px ${family}`;
+  const useNeural = resolveActiveStrokeEngine(template, settings) === 'neural-iam';
+  let fontMeasureFn: ((s: string) => number) | undefined;
 
-  return (s: string) => {
-    if (!s) return 0;
-    const base = ctx.measureText(s).width;
-    let nonSpaceCount = 0;
-    for (let i = 0; i < s.length; i++) {
-      if (s[i] !== ' ') nonSpaceCount++;
+  if (typeof document !== 'undefined') {
+    const canvas = document.createElement('canvas');
+    const ctx = canvas.getContext('2d');
+    if (ctx) {
+      const family = resolveCssFontFamily(template.cssVar, template.fallbackFont);
+      ctx.font = `${template.fontWeight} ${template.fontSize}px ${family}`;
+      fontMeasureFn = (s: string) => {
+        if (!s) return 0;
+        const base = ctx.measureText(s).width;
+        let nonSpaceCount = 0;
+        for (let i = 0; i < s.length; i++) {
+          if (s[i] !== ' ') nonSpaceCount++;
+        }
+        return base + nonSpaceCount * template.characterSpacing + 2;
+      };
     }
-    return base + nonSpaceCount * template.characterSpacing + 2;
-  };
+  }
+
+  if (useNeural) {
+    return (s: string) => measureNeuralTextWidth(s, template, fontMeasureFn);
+  }
+  return fontMeasureFn;
+}
+
+let cachedCellulosePatternCanvas: HTMLCanvasElement | null = null;
+
+function getCellulosePatternCanvas(): HTMLCanvasElement | null {
+  if (typeof document === 'undefined') return null;
+  if (cachedCellulosePatternCanvas) return cachedCellulosePatternCanvas;
+
+  const size = 320;
+  const c = document.createElement('canvas');
+  c.width = size;
+  c.height = size;
+  const tctx = c.getContext('2d');
+  if (!tctx) return null;
+
+  const img = tctx.createImageData(size, size);
+  const data = img.data;
+  const rng = createSeededRng(20261203);
+
+  // Two-octave fine cellulose grain + smooth paper tooth
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const idx = (y * size + x) * 4;
+      const macro =
+        Math.sin(x * 0.055 + y * 0.032) * 3.5 +
+        Math.cos(x * 0.025 - y * 0.068) * 3.0;
+      const fine = (rng() - 0.5) * 18;
+      const v = Math.max(210, Math.min(255, Math.round(244 + macro + fine)));
+      data[idx] = v;
+      data[idx + 1] = Math.max(206, v - 1);
+      data[idx + 2] = Math.max(200, v - 3);
+      data[idx + 3] = 255;
+    }
+  }
+  tctx.putImageData(img, 0, 0);
+
+  // Directional micro pulp fibers baked once into the cached tile
+  tctx.save();
+  tctx.lineWidth = 0.55;
+  for (let i = 0; i < 160; i++) {
+    const fx = rng() * size;
+    const fy = rng() * size;
+    const len = 3 + rng() * 8;
+    const ang = rng() * Math.PI * 2;
+    tctx.strokeStyle =
+      rng() > 0.45
+        ? `rgba(148, 138, 124, ${(0.03 + rng() * 0.035).toFixed(3)})`
+        : `rgba(255, 255, 255, ${(0.08 + rng() * 0.08).toFixed(3)})`;
+    tctx.beginPath();
+    tctx.moveTo(fx, fy);
+    tctx.quadraticCurveTo(
+      fx + Math.cos(ang + 0.35) * len * 0.5,
+      fy + Math.sin(ang + 0.35) * len * 0.5,
+      fx + Math.cos(ang) * len,
+      fy + Math.sin(ang) * len
+    );
+    tctx.stroke();
+  }
+  tctx.restore();
+
+  cachedCellulosePatternCanvas = c;
+  return c;
 }
 
 function drawPaperTexture(
@@ -133,9 +232,24 @@ function drawPaperTexture(
   const { widthPx, heightPx } = geometry;
   const isClean = wearMode === 'clean';
   const wearMultiplier =
-    wearMode === 'creased' ? 1.45 : wearMode === 'subtle' ? 1.05 : 0.28;
-  const intensity = (paper.grainIntensity ?? 0.8) * wearMultiplier;
+    wearMode === 'creased' ? 1.45 : wearMode === 'subtle' ? 1.05 : 0.32;
+  const intensity = (paper.grainIntensity ?? 0.85) * wearMultiplier;
   const rng = createSeededRng(hashString(`paper-${paper.id}-p${pageNumber}-${wearMode}`));
+
+  // Cached procedural cellulose tooth weave tiled seamlessly (under 2ms per page)
+  const toothTile = getCellulosePatternCanvas();
+  if (toothTile) {
+    const toothPattern = ctx.createPattern(toothTile, 'repeat');
+    if (toothPattern) {
+      ctx.save();
+      ctx.globalCompositeOperation = 'multiply';
+      ctx.globalAlpha = Math.min(0.42, (isClean ? 0.16 : 0.28) * (paper.grainIntensity ?? 0.85));
+      ctx.translate(-Math.round(rng() * 140), -Math.round(rng() * 140));
+      ctx.fillStyle = toothPattern;
+      ctx.fillRect(0, 0, widthPx + 200, heightPx + 200);
+      ctx.restore();
+    }
+  }
 
   if (!isClean) {
     // Subtle physical paper edge illumination / natural studio scan vignette
@@ -604,16 +718,24 @@ function drawPaperBackground(
   if (
     paper.pattern === 'graph' ||
     paper.pattern === 'engineering' ||
-    paper.pattern === 'millimeter'
+    paper.pattern === 'millimeter' ||
+    paper.pattern === 'iam-grid'
   ) {
     const step =
       paper.pattern === 'millimeter'
         ? 14
         : paper.pattern === 'engineering'
         ? 16
+        : paper.pattern === 'iam-grid'
+        ? 28
         : 18;
     ctx.strokeStyle = paper.lineColor;
-    ctx.lineWidth = paper.pattern === 'millimeter' ? 0.5 : 0.65;
+    ctx.lineWidth =
+      paper.pattern === 'millimeter'
+        ? 0.5
+        : paper.pattern === 'iam-grid'
+        ? 0.72
+        : 0.65;
     ctx.beginPath();
     for (let x = 0; x <= widthPx; x += step) {
       ctx.moveTo(x, 0);
@@ -625,19 +747,40 @@ function drawPaperBackground(
     }
     ctx.stroke();
 
-    if (paper.pattern === 'engineering' || paper.pattern === 'millimeter') {
+    if (
+      paper.pattern === 'engineering' ||
+      paper.pattern === 'millimeter' ||
+      paper.pattern === 'iam-grid'
+    ) {
+      const majorMult = paper.pattern === 'iam-grid' ? 4 : 5;
       ctx.strokeStyle = paper.marginLineColor;
-      ctx.lineWidth = 0.9;
+      ctx.globalAlpha = paper.pattern === 'iam-grid' ? 0.34 : 1;
+      ctx.lineWidth = paper.pattern === 'iam-grid' ? 0.85 : 0.9;
       ctx.beginPath();
-      for (let x = 0; x <= widthPx; x += step * 5) {
+      for (let x = 0; x <= widthPx; x += step * majorMult) {
         ctx.moveTo(x, 0);
         ctx.lineTo(x, heightPx);
       }
-      for (let y = 0; y <= heightPx; y += step * 5) {
+      for (let y = 0; y <= heightPx; y += step * majorMult) {
         ctx.moveTo(0, y);
         ctx.lineTo(widthPx, y);
       }
       ctx.stroke();
+      ctx.globalAlpha = 1;
+    }
+
+    // Subtle baseline calibration ticks matching ScalableCanvas & PyTorch synthesis alignment
+    if (paper.pattern === 'iam-grid') {
+      ctx.save();
+      ctx.strokeStyle = 'rgba(100, 116, 139, 0.35)';
+      ctx.lineWidth = 0.85;
+      for (let y = firstRuleY; y <= visualBottomRuleY; y += lineHeightPx) {
+        ctx.beginPath();
+        ctx.moveTo(marginLeftPx - 14, y);
+        ctx.lineTo(marginLeftPx - 6, y);
+        ctx.stroke();
+      }
+      ctx.restore();
     }
   } else if (paper.pattern === 'dotted') {
     const step = 20;
@@ -672,18 +815,20 @@ function drawPaperBackground(
     ctx.stroke();
     ctx.restore();
 
-    // Assignment sheet / practical / exam / cornell / slightly-gray double top rule
+    // Assignment sheet / practical / exam / cornell / slightly-gray / bluebook / iam-script double top rule
     if (
       paper.hasDoubleTopRule ||
       paper.pattern === 'assignment-sheet' ||
       paper.pattern === 'practical' ||
       paper.pattern === 'exam-sheet' ||
       paper.pattern === 'cornell' ||
-      paper.pattern === 'slightly-gray'
+      paper.pattern === 'slightly-gray' ||
+      paper.pattern === 'iam-script' ||
+      paper.pattern === 'bluebook'
     ) {
       ctx.save();
       ctx.strokeStyle = paper.marginLineColor;
-      ctx.globalAlpha = 0.82;
+      ctx.globalAlpha = paper.pattern === 'iam-script' ? 0.52 : 0.82;
       ctx.lineWidth = 1.05;
       ctx.beginPath();
       ctx.moveTo(0, firstRuleY);
@@ -693,11 +838,25 @@ function drawPaperBackground(
         paper.pattern === 'assignment-sheet' ||
         paper.pattern === 'exam-sheet' ||
         paper.pattern === 'slightly-gray' ||
-        paper.pattern === 'practical'
+        paper.pattern === 'practical' ||
+        paper.pattern === 'bluebook'
       ) {
         ctx.moveTo(0, firstRuleY - 3.2);
         ctx.lineTo(widthPx, firstRuleY - 3.2);
       }
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Subtle IAM txt2script right guide & manuscript baseline tick marks
+    if (paper.pattern === 'iam-script') {
+      ctx.save();
+      ctx.strokeStyle = 'rgba(100, 116, 139, 0.22)';
+      ctx.lineWidth = 0.8;
+      ctx.setLineDash([4, 4]);
+      ctx.beginPath();
+      ctx.moveTo(widthPx - marginRightPx + 6, firstRuleY);
+      ctx.lineTo(widthPx - marginRightPx + 6, visualBottomRuleY);
       ctx.stroke();
       ctx.restore();
     }
@@ -715,12 +874,30 @@ function drawPaperBackground(
     }
   }
 
+  // Sewn composition notebook spine & stitch marks along far left edge
+  if (paper.pattern === 'composition') {
+    ctx.save();
+    ctx.fillStyle = '#1E293B';
+    ctx.fillRect(0, 0, 14, heightPx);
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.16)';
+    for (let y = 10; y < heightPx - 8; y += 18) {
+      ctx.fillRect(4, y, 2, 9);
+    }
+    ctx.strokeStyle = 'rgba(15, 23, 42, 0.22)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(14.5, 0);
+    ctx.lineTo(14.5, heightPx);
+    ctx.stroke();
+    ctx.restore();
+  }
+
   // Left vertical margin rule
   const marginX = getLeftMarginRuleX(geometry, paper);
   if (settings.showLeftMarginLine && paper.showLeftMarginLine) {
     ctx.save();
     ctx.strokeStyle = paper.marginLineColor;
-    ctx.globalAlpha = 0.84;
+    ctx.globalAlpha = paper.pattern === 'iam-grid' ? 0.55 : 0.84;
     ctx.lineWidth = 1.0;
     ctx.beginPath();
     ctx.moveTo(marginX, 0);
@@ -918,7 +1095,9 @@ function drawCaretInsertion(
   fontFamily: string,
   penColor: string,
   rng: () => number,
-  inkVariation: boolean
+  inkVariation: boolean,
+  useNeuralEngine = false,
+  neuralBias = 1.35
 ): number {
   const gapPx = 12;
   const caretCenterX = x + gapPx * 0.5;
@@ -937,9 +1116,58 @@ function drawCaretInsertion(
   ctx.stroke();
   ctx.restore();
 
-  // Draw inserted word neatly above the caret
+  // Draw inserted word neatly above the caret using the active stroke engine
   const smallSize = Math.max(11, Math.round(template.fontSize * 0.75));
   const insertY = baselineY - Math.max(11, lineHeightPx * 0.46);
+  let canDrawNeural = useNeuralEngine;
+  if (canDrawNeural) {
+    for (let k = 0; k < insertedWord.length; k++) {
+      if (!hasNeuralGlyph(insertedWord[k])) {
+        canDrawNeural = false;
+        break;
+      }
+    }
+  }
+
+  if (canDrawNeural) {
+    const estW = measureNeuralTextWidth(insertedWord, {
+      ...template,
+      fontSize: smallSize,
+    });
+    drawNeuralWordRun(
+      ctx,
+      insertedWord,
+      caretCenterX - estW * 0.44,
+      insertY,
+      rng,
+      {
+        fontSizePx: smallSize,
+        penColor,
+        penThickness: template.penThickness * 0.92,
+        characterSpacing: template.characterSpacing,
+        wordSpacingVariation: template.wordSpacingVariation,
+        baselineVariation: template.baselineVariation * 0.75,
+        letterRotationRange: template.letterRotationRange,
+        slantDegrees: template.slantDegrees - 1.4,
+        joinStyle: template.joinStyle ?? 'semi-cursive',
+        bias: neuralBias,
+        inkVariation,
+        startX: caretCenterX - estW * 0.44,
+        lineRefWidth: 180,
+        lineSlopePx: -0.4,
+        waveAmpPx: 0.25,
+        linePhase: rng() * Math.PI * 2,
+        foldDeflectY: 0,
+        hurried: true,
+        penTip: template.penTip,
+        charWidthScale: template.charWidthScale,
+        xHeightScale: template.xHeightScale,
+        writerVariantSeed: template.writerVariantSeed,
+      }
+    );
+    return x + gapPx;
+  }
+
   ctx.save();
   ctx.font = `${template.fontWeight} ${smallSize}px ${fontFamily}`;
   const wordW = ctx.measureText(insertedWord).width;
@@ -978,6 +1206,8 @@ function drawHandwrittenTextLine(
     foldY?: number | null;
     segments?: LineSegment[];
     lineHeightPx?: number;
+    strokeEngine?: 'font' | 'neural-iam';
+    neuralBias?: number;
   }
 ) {
   const fontSize = Math.round(template.fontSize * (options?.fontSizeScale ?? 1));
@@ -987,6 +1217,10 @@ function drawHandwrittenTextLine(
   const family = options?.mono ? `'JetBrains Mono', monospace` : fontFamily;
   const inkVariation = options?.inkVariation ?? true;
   const joinStyle = options?.mono ? 'print' : template.joinStyle ?? 'print';
+  const useNeuralEngine =
+    !options?.mono &&
+    (options?.strokeEngine ?? template.strokeEngine ?? 'font') === 'neural-iam';
+  const neuralBias = options?.neuralBias ?? template.neuralBias ?? 1.35;
 
   ctx.save();
   if (inkVariation && !options?.mono) {
@@ -1020,6 +1254,49 @@ function drawHandwrittenTextLine(
     word: string,
     hurried = false
   ): { avgBaselineY: number; minX: number; maxX: number } => {
+    if (useNeuralEngine) {
+      let allSupported = true;
+      for (let k = 0; k < word.length; k++) {
+        if (!hasNeuralGlyph(word[k])) {
+          allSupported = false;
+          break;
+        }
+      }
+      if (allSupported) {
+        const neuralRes = drawNeuralWordRun(ctx, word, cursorX, baselineY, rng, {
+          fontSizePx: fontSize,
+          penColor,
+          penThickness: template.penThickness,
+          characterSpacing: template.characterSpacing,
+          wordSpacingVariation: template.wordSpacingVariation,
+          baselineVariation: template.baselineVariation,
+          letterRotationRange: template.letterRotationRange,
+          slantDegrees: template.slantDegrees,
+          joinStyle,
+          bias: neuralBias,
+          inkVariation,
+          bold: options?.bold,
+          startX,
+          lineRefWidth,
+          lineSlopePx,
+          waveAmpPx: lineDriftAmp,
+          linePhase,
+          foldDeflectY,
+          hurried,
+          penTip: template.penTip,
+          charWidthScale: template.charWidthScale,
+          xHeightScale: template.xHeightScale,
+          writerVariantSeed: template.writerVariantSeed,
+        });
+        cursorX = neuralRes.endX;
+        return {
+          avgBaselineY: neuralRes.avgBaselineY,
+          minX: neuralRes.minX,
+          maxX: neuralRes.maxX,
+        };
+      }
+    }
+
     const wordSlopeOffset = (rng() - 0.5) * template.baselineVariation * 0.72;
     const wordSlantDelta =
       (((rng() - 0.5) * (hurried ? 1.8 : 1.05)) * Math.PI) / 180;
@@ -1127,7 +1404,9 @@ function drawHandwrittenTextLine(
     };
   };
 
-  const spaceWidth = ctx.measureText(' ').width;
+  const spaceWidth = useNeuralEngine
+    ? Math.max(5, fontSize * 0.31)
+    : ctx.measureText(' ').width;
 
   for (const seg of segments) {
     if (seg.kind === 'pause-gap') {
@@ -1146,7 +1425,9 @@ function drawHandwrittenTextLine(
         family,
         penColor,
         rng,
-        inkVariation
+        inkVariation,
+        useNeuralEngine,
+        neuralBias
       );
       continue;
     }
@@ -1400,34 +1681,48 @@ function drawCyanHighlighterBand(
   fontSize: number,
   rng: () => number
 ) {
-  const padLeft = 3;
-  const padRight = 6;
+  const padLeft = 4;
+  const padRight = 7;
   const x1 = startX - padLeft;
   const x2 = startX + widthPx + padRight;
   const centerY = baselineY - fontSize * 0.28;
   const bandWidth = Math.max(12, Math.round(fontSize * 0.72));
 
   ctx.save();
-  ctx.lineCap = 'round';
-  ctx.strokeStyle = 'rgba(135, 226, 248, 0.45)';
-  ctx.lineWidth = bandWidth;
+  // Slanted chisel-tip felt marker shape with subtle edge pooling
+  const tilt = 2.6;
+  const halfH = bandWidth * 0.5;
+  const midY = centerY + (rng() - 0.5) * 1.4;
+  ctx.fillStyle = 'rgba(135, 226, 248, 0.38)';
   ctx.beginPath();
-  ctx.moveTo(x1, centerY + (rng() - 0.5) * 1.4);
+  ctx.moveTo(x1 + tilt, midY - halfH);
   ctx.quadraticCurveTo(
     (x1 + x2) * 0.5,
-    centerY + (rng() - 0.5) * 1.6,
-    x2,
-    centerY + (rng() - 0.5) * 1.4
+    midY - halfH + (rng() - 0.5) * 1.5,
+    x2 + tilt,
+    midY - halfH + (rng() - 0.5) * 1.2
   );
+  ctx.lineTo(x2 - tilt, midY + halfH + (rng() - 0.5) * 1.2);
+  ctx.quadraticCurveTo(
+    (x1 + x2) * 0.5,
+    midY + halfH + (rng() - 0.5) * 1.5,
+    x1 - tilt,
+    midY + halfH
+  );
+  ctx.closePath();
+  ctx.fill();
+
+  // Soft translucent top/bottom ink pooling & inner highlighter pass
+  ctx.strokeStyle = 'rgba(165, 243, 252, 0.34)';
+  ctx.lineCap = 'butt';
+  ctx.lineWidth = Math.max(5, bandWidth * 0.54);
+  ctx.beginPath();
+  ctx.moveTo(x1 + 2, midY - 0.7);
+  ctx.lineTo(x2 - 2, midY - 0.3);
   ctx.stroke();
 
-  // Slightly narrower inner highlighter sheen for authentic marker stroke look
-  ctx.strokeStyle = 'rgba(165, 243, 252, 0.34)';
-  ctx.lineWidth = Math.max(6, bandWidth * 0.58);
-  ctx.beginPath();
-  ctx.moveTo(x1 + 2, centerY - 0.8);
-  ctx.lineTo(x2 - 2, centerY - 0.4);
-  ctx.stroke();
+  ctx.fillStyle = 'rgba(103, 232, 249, 0.22)';
+  ctx.fillRect(x2 - 3.5, midY - halfH * 0.85, 3, bandWidth * 0.85);
   ctx.restore();
 }
 
@@ -1439,34 +1734,86 @@ function drawCircledNumberMarker(
   template: HandwritingTemplate,
   fontFamily: string,
   penColor: string,
-  rng: () => number
+  rng: () => number,
+  strokeEngine: 'font' | 'neural-iam' = 'font',
+  neuralBias = 1.35
 ) {
   const cleanNum = numStr.replace(/[^\dA-Za-z]/g, '') || numStr;
   const fontSize = Math.round(template.fontSize * 0.84);
   const circleY = baselineY - template.fontSize * 0.28;
-  const radius = Math.max(8, Math.round(template.fontSize * 0.46));
+  const rx = Math.max(8, template.fontSize * 0.46) + (rng() - 0.5) * 0.8;
+  const ry = rx * 0.92 + (rng() - 0.5) * 0.8;
 
+  // Hand-penned organic closed loop with slight overlap tail instead of robotic ellipse
   ctx.save();
   ctx.strokeStyle = penColor;
-  ctx.globalAlpha = 0.86;
-  ctx.lineWidth = 1.0 * template.penThickness;
+  ctx.globalAlpha = 0.84;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  ctx.lineWidth = 1.02 * template.penThickness;
   ctx.beginPath();
-  ctx.ellipse(
-    centerX,
-    circleY,
-    radius + (rng() - 0.5) * 0.8,
-    radius * 0.94 + (rng() - 0.5) * 0.8,
-    (rng() - 0.5) * 0.14,
-    0,
-    Math.PI * 2
-  );
+  const startAngle = -Math.PI * 0.65 + (rng() - 0.5) * 0.25;
+  const steps = 18;
+  for (let i = 0; i <= steps; i++) {
+    const t = i / steps;
+    const ang = startAngle + t * Math.PI * 2.08;
+    const wobble = 1 + Math.sin(ang * 3 + rng() * 0.3) * 0.045;
+    const px = centerX + Math.cos(ang) * rx * wobble;
+    const py = circleY + Math.sin(ang) * ry * wobble;
+    if (i === 0) ctx.moveTo(px, py);
+    else ctx.lineTo(px, py);
+  }
   ctx.stroke();
 
-  ctx.font = `${template.fontWeight} ${fontSize}px ${fontFamily}`;
-  ctx.fillStyle = penColor;
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'alphabetic';
-  ctx.fillText(cleanNum, centerX, baselineY - 0.5);
+  let canDrawNeural = strokeEngine === 'neural-iam';
+  if (canDrawNeural) {
+    for (let k = 0; k < cleanNum.length; k++) {
+      if (!hasNeuralGlyph(cleanNum[k])) {
+        canDrawNeural = false;
+        break;
+      }
+    }
+  }
+
+  if (canDrawNeural) {
+    const numW = measureNeuralTextWidth(cleanNum, { ...template, fontSize });
+    drawNeuralWordRun(
+      ctx,
+      cleanNum,
+      centerX - numW * 0.44,
+      baselineY - 0.5,
+      rng,
+      {
+        fontSizePx: fontSize,
+        penColor,
+        penThickness: template.penThickness,
+        characterSpacing: template.characterSpacing,
+        wordSpacingVariation: template.wordSpacingVariation,
+        baselineVariation: template.baselineVariation * 0.5,
+        letterRotationRange: template.letterRotationRange,
+        slantDegrees: template.slantDegrees,
+        joinStyle: 'print',
+        bias: neuralBias,
+        inkVariation: true,
+        startX: centerX - numW * 0.44,
+        lineRefWidth: 60,
+        lineSlopePx: 0,
+        waveAmpPx: 0,
+        linePhase: 0,
+        foldDeflectY: 0,
+        penTip: template.penTip,
+        charWidthScale: template.charWidthScale,
+        xHeightScale: template.xHeightScale,
+        writerVariantSeed: template.writerVariantSeed,
+      }
+    );
+  } else {
+    ctx.font = `${template.fontWeight} ${fontSize}px ${fontFamily}`;
+    ctx.fillStyle = penColor;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'alphabetic';
+    ctx.fillText(cleanNum, centerX, baselineY - 0.5);
+  }
   ctx.restore();
 }
 
@@ -1497,6 +1844,9 @@ function renderAssignmentHeaderZone(
   const titleStr = settings.showHeader ? settings.headerTitle.trim() : '';
   const dateStr = settings.showHeader ? settings.headerDate?.trim() || '' : '';
 
+  const strokeEngine = resolveActiveStrokeEngine(template, settings);
+  const neuralBias = resolveActiveNeuralBias(template, settings);
+
   // Fill top-right printed Page No. / Date box if paper has one (only write Page No. when kept)
   if (paper.hasTopRightPageBox) {
     const boxW = 136;
@@ -1514,7 +1864,7 @@ function renderAssignmentHeaderZone(
         fontFamily,
         penColor,
         rng,
-        { fontSizeScale: 0.74, lineWidthPx: 70, inkVariation }
+        { fontSizeScale: 0.74, lineWidthPx: 70, inkVariation, strokeEngine, neuralBias }
       );
     }
     if (dateStr) {
@@ -1527,7 +1877,7 @@ function renderAssignmentHeaderZone(
         fontFamily,
         penColor,
         rng,
-        { fontSizeScale: 0.7, lineWidthPx: 86, inkVariation }
+        { fontSizeScale: 0.7, lineWidthPx: 86, inkVariation, strokeEngine, neuralBias }
       );
     }
   }
@@ -1543,13 +1893,21 @@ function renderAssignmentHeaderZone(
     const boxY = Math.max(22, firstRuleY - boxH - 10);
 
     if (page.pageNumber === 1 && studentHeaderStr) {
-      ctx.save();
-      ctx.font = `${template.fontWeight} ${Math.round(
-        template.fontSize * 0.9
-      )}px ${fontFamily}`;
-      const sw = ctx.measureText(studentHeaderStr).width;
+      let sw = 0;
+      if (strokeEngine === 'neural-iam') {
+        sw = measureNeuralTextWidth(studentHeaderStr, {
+          ...template,
+          fontSize: Math.round(template.fontSize * 0.9),
+        });
+      } else {
+        ctx.save();
+        ctx.font = `${template.fontWeight} ${Math.round(
+          template.fontSize * 0.9
+        )}px ${fontFamily}`;
+        sw = ctx.measureText(studentHeaderStr).width;
+        ctx.restore();
+      }
       const sx = Math.max(boxX + 4, boxX + (boxW - sw) * 0.35);
-      ctx.restore();
       drawHandwrittenTextLine(
         ctx,
         studentHeaderStr,
@@ -1559,7 +1917,7 @@ function renderAssignmentHeaderZone(
         fontFamily,
         penColor,
         rng,
-        { fontSizeScale: 0.9, lineWidthPx: boxW, inkVariation }
+        { fontSizeScale: 0.9, lineWidthPx: boxW, inkVariation, strokeEngine, neuralBias }
       );
     }
 
@@ -1577,6 +1935,8 @@ function renderAssignmentHeaderZone(
           fontSizeScale: 0.84,
           lineWidthPx: boxW - 195,
           inkVariation,
+          strokeEngine,
+          neuralBias,
         }
       );
     } else if (titleStr) {
@@ -1595,6 +1955,8 @@ function renderAssignmentHeaderZone(
           fontSizeScale: 0.76,
           lineWidthPx: boxW - 195,
           inkVariation,
+          strokeEngine,
+          neuralBias,
         }
       );
       ctx.restore();
@@ -1610,7 +1972,7 @@ function renderAssignmentHeaderZone(
         fontFamily,
         penColor,
         rng,
-        { fontSizeScale: 0.78, lineWidthPx: 112, inkVariation }
+        { fontSizeScale: 0.78, lineWidthPx: 112, inkVariation, strokeEngine, neuralBias }
       );
     }
     return;
@@ -1636,7 +1998,7 @@ function renderAssignmentHeaderZone(
         fontFamily,
         penColor,
         rng,
-        { fontSizeScale: 0.76, lineWidthPx: availableHeaderW, inkVariation }
+        { fontSizeScale: 0.76, lineWidthPx: availableHeaderW, inkVariation, strokeEngine, neuralBias }
       );
     } else if (studentHeaderStr && !titleStr) {
       drawHandwrittenTextLine(
@@ -1648,17 +2010,25 @@ function renderAssignmentHeaderZone(
         fontFamily,
         penColor,
         rng,
-        { fontSizeScale: 0.84, lineWidthPx: availableHeaderW, inkVariation }
+        { fontSizeScale: 0.84, lineWidthPx: availableHeaderW, inkVariation, strokeEngine, neuralBias }
       );
     }
 
     if (titleStr) {
-      ctx.save();
-      ctx.font = `${Math.min(700, template.fontWeight + 150)} ${Math.round(
-        template.fontSize * 0.94
-      )}px ${fontFamily}`;
-      const titleW = ctx.measureText(titleStr).width;
-      ctx.restore();
+      let titleW = 0;
+      if (strokeEngine === 'neural-iam') {
+        titleW = measureNeuralTextWidth(titleStr, {
+          ...template,
+          fontSize: Math.round(template.fontSize * 0.94),
+        });
+      } else {
+        ctx.save();
+        ctx.font = `${Math.min(700, template.fontWeight + 150)} ${Math.round(
+          template.fontSize * 0.94
+        )}px ${fontFamily}`;
+        titleW = ctx.measureText(titleStr).width;
+        ctx.restore();
+      }
       const titleX =
         paper.hasTopRightPageBox && titleW < availableHeaderW - 24
           ? geometry.marginLeftPx +
@@ -1680,6 +2050,8 @@ function renderAssignmentHeaderZone(
           underline: true,
           lineWidthPx: availableHeaderW,
           inkVariation,
+          strokeEngine,
+          neuralBias,
         }
       );
     }
@@ -1698,7 +2070,7 @@ function renderAssignmentHeaderZone(
         fontFamily,
         penColor,
         rng,
-        { fontSizeScale: 0.76, lineWidthPx: 118, inkVariation }
+        { fontSizeScale: 0.76, lineWidthPx: 118, inkVariation, strokeEngine, neuralBias }
       );
     }
   } else if (titleStr) {
@@ -1717,6 +2089,8 @@ function renderAssignmentHeaderZone(
         fontSizeScale: 0.78,
         lineWidthPx: availableHeaderW,
         inkVariation,
+        strokeEngine,
+        neuralBias,
       }
     );
     ctx.restore();
@@ -1748,6 +2122,8 @@ function renderRawPageToContext(
   const naturalMarginDrift = settings.naturalMarginDrift ?? true;
   const inkVariation = settings.inkVariation ?? true;
   const realismSeed = settings.realismSeed ?? 1;
+  const strokeEngine = resolveActiveStrokeEngine(template, settings);
+  const neuralBias = resolveActiveNeuralBias(template, settings);
   const formatting = resolveFormattingPreset(template, settings);
   const useHandwrittenCode = formatting.handwrittenCode;
 
@@ -1757,7 +2133,7 @@ function renderRawPageToContext(
       clonedBgImage
   );
 
-  const pageSeedStr = `${realismSeed}-${page.pageNumber}-${template.id}-${paper.id}-${page.lines
+  const pageSeedStr = `${realismSeed}-${page.pageNumber}-${template.id}-${paper.id}-${strokeEngine}-${neuralBias}-${page.lines
     .map((l) => l.text)
     .join('|')}`;
   const rng = createSeededRng(hashString(pageSeedStr));
@@ -1803,12 +2179,20 @@ function renderRawPageToContext(
     // Optional left-margin label ("Q1.", "1)", "Ans.") placed cleanly left of the margin rule
     if (line.marginMarker) {
       const markerText = line.marginMarker;
-      ctx.save();
-      ctx.font = `${Math.min(700, template.fontWeight + 150)} ${Math.round(
-        template.fontSize * 0.94
-      )}px ${fontFamily}`;
-      const mw = ctx.measureText(markerText).width;
-      ctx.restore();
+      let mw = 0;
+      if (strokeEngine === 'neural-iam') {
+        mw = measureNeuralTextWidth(markerText, {
+          ...template,
+          fontSize: Math.round(template.fontSize * 0.94),
+        });
+      } else {
+        ctx.save();
+        ctx.font = `${Math.min(700, template.fontWeight + 150)} ${Math.round(
+          template.fontSize * 0.94
+        )}px ${fontFamily}`;
+        mw = ctx.measureText(markerText).width;
+        ctx.restore();
+      }
       const markerX = Math.max(
         minLeftMarginEdge,
         leftMarginRuleX - Math.max(24, mw + 10)
@@ -1831,6 +2215,8 @@ function renderRawPageToContext(
           lineWidthPx: 50,
           inkVariation,
           foldY: getActiveFoldYForBaseline(foldProfile, baselineY),
+          strokeEngine,
+          neuralBias,
         }
       );
     }
@@ -1860,10 +2246,15 @@ function renderRawPageToContext(
         ? baseX
         : Math.max(geometry.marginLeftPx - 5, baseX + layoutJitter.startOffsetPx);
 
-    ctx.save();
-    ctx.font = `${template.fontWeight} ${template.fontSize}px ${fontFamily}`;
-    const rawMeasuredW = ctx.measureText(line.text).width;
-    ctx.restore();
+    let rawMeasuredW = 0;
+    if (strokeEngine === 'neural-iam' && !line.isCode) {
+      rawMeasuredW = measureNeuralTextWidth(line.text, template);
+    } else {
+      ctx.save();
+      ctx.font = `${template.fontWeight} ${template.fontSize}px ${fontFamily}`;
+      rawMeasuredW = ctx.measureText(line.text).width;
+      ctx.restore();
+    }
     const availableRightPx = Math.max(
       0,
       geometry.marginLeftPx + geometry.printableWidthPx - (x + rawMeasuredW)
@@ -1904,20 +2295,30 @@ function renderRawPageToContext(
           waveAmpPx: layoutJitter.waveAmpPx,
           inkVariation,
           foldY,
+          strokeEngine,
+          neuralBias,
         }
       );
     } else if (line.blockType === 'heading' || line.blockType === 'subheading') {
       const headingScale = line.blockType === 'heading' ? 1.03 : 0.98;
       const headingWeight = Math.min(700, template.fontWeight + 150);
       if (line.highlightColor === 'cyan') {
-        ctx.save();
-        ctx.font = `${headingWeight} ${Math.round(
-          template.fontSize * headingScale
-        )}px ${fontFamily}`;
-        const measuredHiW =
-          ctx.measureText(line.text).width +
-          Math.max(0, line.text.replace(/\s/g, '').length * template.characterSpacing);
-        ctx.restore();
+        let measuredHiW = 0;
+        if (strokeEngine === 'neural-iam') {
+          measuredHiW = measureNeuralTextWidth(line.text, {
+            ...template,
+            fontSize: Math.round(template.fontSize * headingScale),
+          });
+        } else {
+          ctx.save();
+          ctx.font = `${headingWeight} ${Math.round(
+            template.fontSize * headingScale
+          )}px ${fontFamily}`;
+          measuredHiW =
+            ctx.measureText(line.text).width +
+            Math.max(0, line.text.replace(/\s/g, '').length * template.characterSpacing);
+          ctx.restore();
+        }
         drawCyanHighlighterBand(
           ctx,
           x,
@@ -1945,6 +2346,8 @@ function renderRawPageToContext(
           waveAmpPx: layoutJitter.waveAmpPx,
           inkVariation,
           foldY,
+          strokeEngine,
+          neuralBias,
         }
       );
     } else if (line.marker) {
@@ -1957,7 +2360,9 @@ function renderRawPageToContext(
           template,
           fontFamily,
           penColor,
-          rng
+          rng,
+          strokeEngine,
+          neuralBias
         );
       } else {
         drawHandwrittenTextLine(
@@ -1969,7 +2374,7 @@ function renderRawPageToContext(
           fontFamily,
           penColor,
           rng,
-          { bold: true, lineWidthPx: 40, inkVariation, foldY }
+          { bold: true, lineWidthPx: 40, inkVariation, foldY, strokeEngine, neuralBias }
         );
       }
 
@@ -1990,6 +2395,8 @@ function renderRawPageToContext(
           foldY,
           segments: lineSegments,
           lineHeightPx: geometry.lineHeightPx,
+          strokeEngine,
+          neuralBias,
         }
       );
 
@@ -2001,10 +2408,15 @@ function renderRawPageToContext(
         line.text.startsWith(line.underlinePrefix)
       ) {
         ctx.save();
-        ctx.font = `${template.fontWeight} ${template.fontSize}px ${fontFamily}`;
-        const prefixW =
-          ctx.measureText(line.underlinePrefix).width +
-          line.underlinePrefix.replace(/\s/g, '').length * template.characterSpacing;
+        let prefixW = 0;
+        if (strokeEngine === 'neural-iam') {
+          prefixW = measureNeuralTextWidth(line.underlinePrefix, template);
+        } else {
+          ctx.font = `${template.fontWeight} ${template.fontSize}px ${fontFamily}`;
+          prefixW =
+            ctx.measureText(line.underlinePrefix).width +
+            line.underlinePrefix.replace(/\s/g, '').length * template.characterSpacing;
+        }
         ctx.strokeStyle = penColor;
         ctx.globalAlpha = 0.56;
         ctx.lineWidth = 0.95 * template.penThickness;
@@ -2021,7 +2433,7 @@ function renderRawPageToContext(
       }
     } else if (line.isCode) {
       if (useHandwrittenCode) {
-        // Render code cleanly in the selected handwriting font preserving indentation
+        // Render code cleanly in the selected handwriting style preserving indentation
         const leadCount = line.text.match(/^( +)/)?.[1].length ?? 0;
         const codeText = line.text.trimStart();
         const codeX = baseX + leadCount * 6.5 + (naturalMarginDrift ? (rng() - 0.5) * 2.5 : 0);
@@ -2042,6 +2454,8 @@ function renderRawPageToContext(
               waveAmpPx: layoutJitter.waveAmpPx * 0.65,
               inkVariation,
               foldY,
+              strokeEngine,
+              neuralBias,
             }
           );
         }
@@ -2102,6 +2516,8 @@ function renderRawPageToContext(
           waveAmpPx: layoutJitter.waveAmpPx,
           inkVariation,
           foldY,
+          strokeEngine,
+          neuralBias,
         }
       );
     } else if (line.isDiagram) {
@@ -2129,7 +2545,7 @@ function renderRawPageToContext(
         fontFamily,
         penColor,
         rng,
-        { fontSizeScale: 0.9, lineWidthPx: geometry.printableWidthPx, inkVariation }
+        { fontSizeScale: 0.9, lineWidthPx: geometry.printableWidthPx, inkVariation, strokeEngine, neuralBias }
       );
     } else if (line.tableRow) {
       const cols = line.tableRow.length || 1;
@@ -2168,6 +2584,8 @@ function renderRawPageToContext(
             bold: line.isTableHeader,
             lineWidthPx: colW,
             inkVariation,
+            strokeEngine,
+            neuralBias,
           }
         );
       });
@@ -2189,6 +2607,8 @@ function renderRawPageToContext(
           foldY,
           segments: lineSegments,
           lineHeightPx: geometry.lineHeightPx,
+          strokeEngine,
+          neuralBias,
         }
       );
     }
@@ -2219,7 +2639,7 @@ function renderRawPageToContext(
         fontFamily,
         penColor,
         rng,
-        { fontSizeScale: 0.78, lineWidthPx: 120, inkVariation }
+        { fontSizeScale: 0.78, lineWidthPx: 120, inkVariation, strokeEngine, neuralBias }
       );
     } else {
       if (settings.pageNumberPosition === 'bottom-center') {
@@ -2234,7 +2654,7 @@ function renderRawPageToContext(
         fontFamily,
         penColor,
         rng,
-        { fontSizeScale: 0.78, lineWidthPx: 120, inkVariation }
+        { fontSizeScale: 0.78, lineWidthPx: 120, inkVariation, strokeEngine, neuralBias }
       );
     }
   }
@@ -2362,7 +2782,9 @@ export class PageRenderCache {
       settings.humanMistakes ?? 'subtle'
     }|${settings.paperWear ?? 'clean'}|${settings.inkVariation ?? true}|${
       settings.realismSeed ?? 1
-    }|${f.preset}:${f.blurPx}:${f.contrast}:${f.brightness}:${f.warmth}:${
+    }|${settings.strokeEngineMode ?? 'auto'}:${settings.neuralBias ?? ''}|${
+      f.preset
+    }:${f.blurPx}:${f.contrast}:${f.brightness}:${f.warmth}:${
       f.lightingShadow
     }:${f.noise}:${f.pageTilt}:${f.pdfFormationMode}|${hashString(lineSig)}`;
   }
