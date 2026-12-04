@@ -1,4 +1,14 @@
-import { NEURAL_STROKE_BANK, NeuralGlyphVariant } from './neural-stroke-bank';
+import { NeuralGlyphVariant } from './neural-stroke-bank';
+import {
+  getVariantsForChar,
+  selectContextualGlyphVariant,
+} from './glyph-variation';
+import {
+  LineMotorState,
+  createLineMotorState,
+  stepCharMotorState,
+  stepWordMotorState,
+} from './writing-rhythm';
 import { HandwritingJoinStyle, HandwritingTemplate, PenTipType } from './types';
 
 export interface NeuralDrawOptions {
@@ -25,36 +35,14 @@ export interface NeuralDrawOptions {
   charWidthScale?: number;
   xHeightScale?: number;
   writerVariantSeed?: number;
+  /** Optional continuous motor state shared across words on the same line */
+  motorState?: LineMotorState;
+  /** Optional recent variant index memory shared across words on the same page/line */
+  lastVariantByChar?: Map<string, number>;
 }
 
 export function hasNeuralGlyph(ch: string): boolean {
-  return Boolean(NEURAL_STROKE_BANK[ch]?.length);
-}
-
-/**
- * Deterministic hash-based selector for glyph stroke variants so identical words
- * vary naturally across a page and across distinct IAM writer profiles without flickering.
- */
-function pickVariant(
-  ch: string,
-  rng: () => number,
-  bias: number,
-  writerVariantSeed = 0
-): NeuralGlyphVariant | null {
-  const list = NEURAL_STROKE_BANK[ch];
-  if (!list || list.length === 0) return null;
-  if (list.length === 1) return list[0];
-
-  const clampedBias = Math.max(0.3, Math.min(2.2, bias));
-  const preferredIdx =
-    writerVariantSeed > 0 ? Math.abs(writerVariantSeed) % list.length : 0;
-  // Higher bias favors the writer's signature glyph slightly more often while still mixing natural variants
-  const leadPref = Math.min(0.56, 0.24 + (clampedBias - 0.5) * 0.2);
-  const r = rng();
-  if (r < leadPref) return list[preferredIdx];
-
-  const offset = 1 + (Math.floor(rng() * (list.length - 1)) % (list.length - 1));
-  return list[(preferredIdx + offset) % list.length];
+  return getVariantsForChar(ch).length > 0;
 }
 
 export function getNeuralXHeightPx(
@@ -80,7 +68,6 @@ export function computeNeuralGlyphAdvance(
   if (!variant) {
     return Math.max(4, xH * 0.72 * safeWidthScale + characterSpacing);
   }
-  // Cursive styles tuck lowercase letters closer so ligatures bridge seamlessly
   const isLower = ch >= 'a' && ch <= 'z';
   const isBracket = '()[]{}'.includes(ch);
   const kerningPadding = isBracket
@@ -107,8 +94,8 @@ function pickRepresentativeVariant(
   ch: string,
   seedOffset: number
 ): NeuralGlyphVariant | null {
-  const list = NEURAL_STROKE_BANK[ch];
-  if (!list || list.length === 0) return null;
+  const list = getVariantsForChar(ch);
+  if (list.length === 0) return null;
   if (list.length === 1) return list[0];
   const lead = list[Math.abs(seedOffset) % list.length];
   let sumW = 0;
@@ -118,9 +105,8 @@ function pickRepresentativeVariant(
     if (v.w > maxW) maxW = v.w;
   }
   const avgW = sumW / list.length;
-  // Guard width slightly above lead/mean so random variant selection + motor scaleX never overflows margins
-  const guardedW = Math.max(lead.w, avgW * 0.55 + maxW * 0.45);
-  return { ...lead, w: guardedW * 1.045 };
+  const guardedW = lead.w * 0.45 + avgW * 0.4 + maxW * 0.15;
+  return { ...lead, w: guardedW };
 }
 
 export function measureNeuralWordWidth(
@@ -196,8 +182,8 @@ export function measureNeuralTextWidth(
 }
 
 /**
- * Draws a physically realistic, velocity- & nib-modulated pen spline stroke
- * supporting ballpoint, fine-liner, gel, fountain-pen tine shading, and marker nibs.
+ * Draws a crisp, physically believable pen spline stroke with velocity + curvature
+ * ink-flow dynamics without muddy halos or digital jitter.
  */
 function strokePenPolyline(
   ctx: CanvasRenderingContext2D,
@@ -213,28 +199,28 @@ function strokePenPolyline(
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
 
+  // Crisp, restrained capillary paper edge (prevents artificial blurriness)
   const haloScale =
     penTip === 'marker'
-      ? 1.72
+      ? 1.44
       : penTip === 'gel'
-      ? 1.56
-      : penTip === 'fountain'
-      ? 1.5
-      : penTip === 'fine-liner'
       ? 1.24
-      : 1.46;
+      : penTip === 'fountain'
+      ? 1.22
+      : penTip === 'fine-liner'
+      ? 1.08
+      : 1.18;
 
   const haloAlpha =
     penTip === 'marker'
-      ? 0.22
+      ? 0.16
       : penTip === 'gel'
-      ? 0.2
+      ? 0.11
       : penTip === 'fine-liner'
-      ? 0.08
-      : 0.16;
+      ? 0.04
+      : 0.08;
 
-  // Paper capillary fiber absorption halo
-  if (inkVariation || penTip === 'marker' || penTip === 'gel') {
+  if ((inkVariation && haloAlpha > 0.05) || penTip === 'marker') {
     ctx.beginPath();
     ctx.moveTo(pts[0][0], pts[0][1]);
     for (let i = 1; i < pts.length - 1; i++) {
@@ -245,11 +231,11 @@ function strokePenPolyline(
     const last = pts[pts.length - 1];
     ctx.lineTo(last[0], last[1]);
     ctx.lineWidth = nibWidth * haloScale;
-    ctx.globalAlpha = Math.min(0.28, alphaBase * haloAlpha);
+    ctx.globalAlpha = Math.min(0.2, alphaBase * haloAlpha);
     ctx.stroke();
   }
 
-  // Velocity- & direction-modulated core stroke segments
+  // Velocity- & curvature-modulated core stroke segments
   const segCount = pts.length - 1;
   let maxSegLen = 0.01;
   for (let i = 0; i < segCount; i++) {
@@ -259,6 +245,8 @@ function strokePenPolyline(
 
   let prevMidX = pts[0][0];
   let prevMidY = pts[0][1];
+  let prevUx = 0;
+  let prevUy = 0;
 
   for (let i = 0; i < segCount; i++) {
     const p0 = pts[i];
@@ -270,34 +258,48 @@ function strokePenPolyline(
     const segLen = Math.hypot(dx, dy);
     const speedNorm = Math.min(1, segLen / maxSegLen);
 
+    // Detect sharp direction change (cusp / loop turn) where pen slows and deposits richer ink
+    let turnFactor = 0;
+    if (segLen > 0.01) {
+      const ux = dx / segLen;
+      const uy = dy / segLen;
+      if (i > 0) {
+        const dot = ux * prevUx + uy * prevUy;
+        turnFactor = Math.max(0, Math.min(1, (1 - dot) * 0.5));
+      }
+      prevUx = ux;
+      prevUy = uy;
+    }
+
     let widthFactor = 1.0;
     let alphaFactor = 0.96;
 
     if (penTip === 'fountain') {
-      // Fountain nib: tine spreads on downward strokes (dy > 0), hairline on upstrokes
       const downBias = segLen > 0.01 ? dy / segLen : 0;
-      const nibMod = downBias > 0 ? 1 + downBias * 0.28 : 1 + downBias * 0.22;
-      widthFactor = (inkVariation ? 1.04 - 0.14 * speedNorm : 1.0) * nibMod;
-      alphaFactor = inkVariation ? 1.01 - 0.08 * speedNorm : 0.97;
+      const nibMod = downBias > 0 ? 1 + downBias * 0.25 : 1 + downBias * 0.2;
+      widthFactor =
+        (inkVariation ? 1.02 - 0.12 * speedNorm + 0.08 * turnFactor : 1.0) * nibMod;
+      alphaFactor = inkVariation ? 1.01 - 0.07 * speedNorm + 0.04 * turnFactor : 0.97;
     } else if (penTip === 'fine-liner') {
-      // Micro fine-liner: uniform architectural ink line with minimal velocity taper
-      widthFactor = (inkVariation ? 0.94 - 0.08 * speedNorm : 0.92);
-      alphaFactor = inkVariation ? 0.99 - 0.05 * speedNorm : 0.98;
+      widthFactor = inkVariation ? 0.94 - 0.06 * speedNorm + 0.04 * turnFactor : 0.92;
+      alphaFactor = inkVariation ? 0.99 - 0.04 * speedNorm : 0.98;
     } else if (penTip === 'gel') {
-      // Gel rollerball: darker, creamier continuous ink flow
-      widthFactor = (inkVariation ? 1.14 - 0.14 * speedNorm : 1.08);
-      alphaFactor = inkVariation ? 1.02 - 0.06 * speedNorm : 0.99;
+      widthFactor = inkVariation ? 1.11 - 0.1 * speedNorm + 0.07 * turnFactor : 1.07;
+      alphaFactor = inkVariation ? 1.01 - 0.05 * speedNorm + 0.03 * turnFactor : 0.99;
     } else if (penTip === 'marker') {
-      // Broad felt marker: wider fibrous tip with subtle dry-edge streak
-      widthFactor = (inkVariation ? 1.28 - 0.16 * speedNorm : 1.22);
-      alphaFactor = inkVariation ? 0.92 - 0.12 * speedNorm : 0.88;
+      widthFactor = inkVariation ? 1.24 - 0.14 * speedNorm : 1.2;
+      alphaFactor = inkVariation ? 0.93 - 0.1 * speedNorm : 0.89;
     } else {
-      // Classic ballpoint physics: slower cusps deposit slightly richer ink; fast sweeps thin slightly
-      widthFactor = inkVariation ? 1.1 - 0.22 * speedNorm : 1.0;
-      alphaFactor = inkVariation ? 1.02 - 0.12 * speedNorm : 0.96;
+      // Ballpoint ink physics: crisp core with gentle richness on turns and slight thinning on fast strokes
+      widthFactor = inkVariation
+        ? 1.05 - 0.16 * speedNorm + 0.09 * turnFactor
+        : 1.0;
+      alphaFactor = inkVariation
+        ? 1.0 - 0.1 * speedNorm + 0.05 * turnFactor
+        : 0.96;
     }
 
-    ctx.lineWidth = Math.max(0.7, nibWidth * widthFactor);
+    ctx.lineWidth = Math.max(0.72, nibWidth * widthFactor);
     ctx.globalAlpha = Math.min(0.99, alphaBase * alphaFactor);
     ctx.beginPath();
     ctx.moveTo(prevMidX, prevMidY);
@@ -312,17 +314,17 @@ function strokePenPolyline(
     prevMidY = nextMidY;
   }
 
-  // Micro ink-pooling dot on pen touch-down & lift-off
+  // Subtle touchdown / lift-off pooling (restrained so endpoints never look blobby)
   if (inkVariation && penTip !== 'fine-liner') {
-    const poolAlpha = penTip === 'gel' ? 0.48 : penTip === 'fountain' ? 0.45 : 0.42;
-    const poolScale = penTip === 'marker' ? 0.56 : 0.46;
-    ctx.globalAlpha = Math.min(0.6, alphaBase * poolAlpha);
-    const r = Math.max(0.45, nibWidth * poolScale);
+    const poolAlpha = penTip === 'gel' ? 0.32 : penTip === 'fountain' ? 0.3 : 0.28;
+    const poolScale = penTip === 'marker' ? 0.48 : 0.38;
+    ctx.globalAlpha = Math.min(0.45, alphaBase * poolAlpha);
+    const r = Math.max(0.4, nibWidth * poolScale);
     const start = pts[0];
     const end = pts[pts.length - 1];
     ctx.beginPath();
     ctx.arc(start[0], start[1], r, 0, Math.PI * 2);
-    ctx.arc(end[0], end[1], r * 0.85, 0, Math.PI * 2);
+    ctx.arc(end[0], end[1], r * 0.8, 0, Math.PI * 2);
     ctx.fill();
   }
 
@@ -337,8 +339,8 @@ export interface NeuralWordRenderResult {
 }
 
 /**
- * Renders a contiguous neural-stroke ASCII run (word) directly onto canvas
- * using sampled IAM-OnDB stroke trajectories + spline smoothing + cursive ligatures.
+ * Renders a contiguous neural-stroke ASCII run (word) onto canvas using
+ * contextual glyph variants, continuous correlated motor rhythm, and clean cursive ligatures.
  */
 export function drawNeuralWordRun(
   ctx: CanvasRenderingContext2D,
@@ -349,8 +351,6 @@ export function drawNeuralWordRun(
   opts: NeuralDrawOptions
 ): NeuralWordRenderResult {
   const bias = Math.max(0.35, Math.min(2.1, opts.bias));
-  // Lower bias increases natural motor freedom; higher bias increases neatness & baseline regularity
-  const motorChaos = Math.max(0.35, Math.min(1.55, 1.5 - (bias - 0.5) * 0.55));
   const charWidthScale = opts.charWidthScale ?? 1.0;
   const xHeightScale = opts.xHeightScale ?? 1.0;
   const penTip: PenTipType = opts.penTip ?? 'ballpoint';
@@ -360,20 +360,26 @@ export function drawNeuralWordRun(
   const nibBase =
     Math.max(1.0, opts.fontSizePx * 0.068) *
     opts.penThickness *
-    (opts.bold ? 1.22 : 1.0) *
-    (opts.hurried ? 0.92 : 1.0);
+    (opts.bold ? 1.2 : 1.0) *
+    (opts.hurried ? 0.93 : 1.0);
 
-  const wordSlopeOffset =
-    (rng() - 0.5) * opts.baselineVariation * 0.7 * motorChaos;
-  const wordSlantRad =
-    ((opts.slantDegrees * 0.48 +
-      (rng() - 0.5) * (opts.hurried ? 1.7 : 0.95) * motorChaos) *
-      Math.PI) /
-    180;
-  const wordInkPressure =
-    (opts.inkVariation ? 0.86 + rng() * 0.12 : 0.94) *
-    Math.min(1.08, opts.penThickness) *
-    (opts.hurried ? 0.88 : 1);
+  const motorState = opts.motorState ?? createLineMotorState(bias, rng);
+  const startProgress = Math.max(
+    0,
+    Math.min(1.0, (cursorStartX - opts.startX) / Math.max(120, opts.lineRefWidth))
+  );
+  const wordSnap = stepWordMotorState(motorState, {
+    lineProgress: startProgress,
+    baselineVariation: opts.baselineVariation,
+    slantDegrees: opts.slantDegrees,
+    penThickness: opts.penThickness,
+    inkVariation: opts.inkVariation,
+    bias,
+    hurried: opts.hurried,
+    rng,
+  });
+
+  const variantMemory = opts.lastVariantByChar ?? new Map<string, number>();
 
   let cursorX = cursorStartX;
   const minX = cursorStartX;
@@ -381,6 +387,7 @@ export function drawNeuralWordRun(
   let baselineCount = 0;
   let prevExitPt: [number, number] | null = null;
   let prevWasConnectable = false;
+  let prevBaselineDeltaPx = 0;
 
   ctx.save();
   ctx.strokeStyle = opts.penColor;
@@ -391,7 +398,22 @@ export function drawNeuralWordRun(
 
   for (let j = 0; j < word.length; j++) {
     const ch = word[j];
-    const variant = pickVariant(ch, rng, bias, writerSeed + j);
+    const prevCh = j > 0 ? word[j - 1] : undefined;
+    const nextCh = j < word.length - 1 ? word[j + 1] : undefined;
+
+    const { variant } = selectContextualGlyphVariant({
+      ch,
+      prevCh,
+      nextCh,
+      wordIndex: j,
+      wordLength: word.length,
+      joinStyle: opts.joinStyle,
+      bias,
+      writerVariantSeed: writerSeed,
+      lastVariantIdxByChar: variantMemory,
+      rng,
+    });
+
     const advance = computeNeuralGlyphAdvance(
       ch,
       variant,
@@ -406,17 +428,27 @@ export function drawNeuralWordRun(
       0,
       Math.min(1.05, (cursorX - opts.startX) / Math.max(120, opts.lineRefWidth))
     );
-    const waveDriftY =
-      Math.sin(progress * Math.PI * 1.5 + opts.linePhase) * opts.waveAmpPx;
-    const slopeY = opts.lineSlopePx * progress;
-    const jitterY =
-      (rng() - 0.5) * 1.35 * opts.baselineVariation * motorChaos +
-      wordSlopeOffset +
-      waveDriftY +
-      slopeY +
-      opts.foldDeflectY;
 
-    const charBaselineY = baselineY + jitterY;
+    const charMotor = stepCharMotorState(wordSnap, {
+      charIndex: j,
+      wordLength: word.length,
+      progress,
+      lineSlopePx: opts.lineSlopePx,
+      waveAmpPx: opts.waveAmpPx,
+      linePhase: opts.linePhase,
+      foldDeflectY: opts.foldDeflectY,
+      baselineVariation: opts.baselineVariation,
+      letterRotationRange: opts.letterRotationRange,
+      isCursive: opts.joinStyle === 'cursive',
+      inkVariation: opts.inkVariation,
+      bias,
+      charWidthScale,
+      prevBaselineDeltaPx,
+      rng,
+    });
+    prevBaselineDeltaPx = charMotor.charBaselineYOffsetPx - wordSnap.wordBaselineOffsetPx;
+
+    const charBaselineY = baselineY + charMotor.charBaselineYOffsetPx;
     baselineSum += charBaselineY;
     baselineCount++;
 
@@ -427,47 +459,34 @@ export function drawNeuralWordRun(
       continue;
     }
 
-    const scaleX =
-      (0.96 + rng() * 0.08 * motorChaos) *
-      (1 + progress * 0.015) *
-      charWidthScale;
-    const scaleY = (0.96 + rng() * 0.08 * motorChaos) * (opts.hurried ? 0.95 : 1);
-    const rotRad =
-      (((rng() - 0.5) *
-        1.8 *
-        opts.letterRotationRange *
-        motorChaos *
-        (opts.joinStyle === 'cursive' ? 0.55 : 1)) *
-        Math.PI) /
-      180;
-    const skewTan = Math.tan(wordSlantRad + rotRad * 0.5);
-
-    const wordFade =
-      opts.inkVariation && word.length > 4 ? 1 - (j / word.length) * 0.05 : 1;
-    const alphaBase = opts.inkVariation
-      ? Math.min(0.97, Math.max(0.75, (wordInkPressure + (rng() - 0.5) * 0.07) * wordFade))
-      : 0.94;
+    const skewTan = Math.tan(charMotor.charSlantRad);
 
     const mapPt = (nx: number, ny: number): [number, number] => {
-      const lx = nx * xH * scaleX;
-      const ly = ny * xH * scaleY;
-      // Apply forward slant tilt around baseline
+      const lx = nx * xH * charMotor.scaleX;
+      // Gently apply natural ascender/descender height proportion without shifting baseline
+      const verticalZoneScale =
+        ny < -1.02
+          ? charMotor.ascenderScale
+          : ny > 0.15
+          ? charMotor.descenderScale
+          : 1.0;
+      const ly = ny * xH * charMotor.scaleY * verticalZoneScale;
       const sx = lx - ly * skewTan;
-      const sy = ly + lx * Math.sin(rotRad) * 0.35;
+      const sy = ly + lx * Math.sin(charMotor.rotRad) * 0.32;
       return [cursorX + sx, charBaselineY + sy];
     };
 
     const isConnectable = /^[a-z]$/.test(ch);
     const mappedEntry = variant.en ? mapPt(variant.en[0], variant.en[1]) : null;
 
-    // Subtle organic cursive/semi-cursive tail ligature joining consecutive lowercase letters
+    // Smooth cursive/semi-cursive tail ligature joining consecutive lowercase letters
     const shouldJoin =
       prevWasConnectable &&
       isConnectable &&
       prevExitPt &&
       mappedEntry &&
       opts.joinStyle !== 'print' &&
-      (opts.joinStyle === 'cursive' ? rng() < 0.82 : rng() < 0.42);
+      (opts.joinStyle === 'cursive' ? rng() < 0.84 : rng() < 0.42);
 
     if (shouldJoin && prevExitPt && mappedEntry) {
       const dx = mappedEntry[0] - prevExitPt[0];
@@ -476,11 +495,17 @@ export function drawNeuralWordRun(
       const nearWritingBand =
         Math.abs(mappedEntry[1] - charBaselineY) < xH * 0.95 &&
         Math.abs(prevExitPt[1] - charBaselineY) < xH * 0.95;
-      // Only connect smooth forward left-to-right pen transitions
-      if (dx > 0.4 && dx < xH * 1.15 && dist < xH * 1.25 && dy < xH * 0.58 && nearWritingBand) {
+
+      if (
+        dx > 0.4 &&
+        dx < xH * 1.15 &&
+        dist < xH * 1.25 &&
+        dy < xH * 0.58 &&
+        nearWritingBand
+      ) {
         const ctrlX = (prevExitPt[0] + mappedEntry[0]) * 0.5;
         const ctrlY =
-          Math.max(prevExitPt[1], mappedEntry[1]) + Math.min(1.6, dist * 0.11);
+          Math.max(prevExitPt[1], mappedEntry[1]) + Math.min(1.4, dist * 0.1);
         const bridgePts: Array<[number, number]> = [
           prevExitPt,
           [(prevExitPt[0] + ctrlX) * 0.5, (prevExitPt[1] + ctrlY) * 0.5],
@@ -490,9 +515,9 @@ export function drawNeuralWordRun(
         strokePenPolyline(
           ctx,
           bridgePts,
-          nibBase * 0.64,
+          nibBase * 0.62,
           opts.inkVariation,
-          alphaBase * 0.72,
+          charMotor.alphaBase * 0.72,
           penTip
         );
       }
@@ -500,14 +525,10 @@ export function drawNeuralWordRun(
 
     for (const stroke of variant.s) {
       const worldPts = stroke.map(([nx, ny], ptIdx) => {
-        const microWobbleX =
-          opts.inkVariation && ptIdx > 0 && ptIdx < stroke.length - 1
-            ? (rng() - 0.5) * 0.24 * motorChaos
-            : 0;
-        const microWobbleY =
-          opts.inkVariation && ptIdx > 0 && ptIdx < stroke.length - 1
-            ? (rng() - 0.5) * 0.24 * motorChaos
-            : 0;
+        // Ultra-subtle organic hand tremor only on inner control vertices
+        const microScale = opts.inkVariation && ptIdx > 0 && ptIdx < stroke.length - 1 ? 0.14 : 0;
+        const microWobbleX = microScale > 0 ? (rng() - 0.5) * microScale : 0;
+        const microWobbleY = microScale > 0 ? (rng() - 0.5) * microScale : 0;
         const [wx, wy] = mapPt(nx, ny);
         return [wx + microWobbleX, wy + microWobbleY] as [number, number];
       });
@@ -516,7 +537,7 @@ export function drawNeuralWordRun(
         worldPts,
         nibBase,
         opts.inkVariation,
-        alphaBase,
+        charMotor.alphaBase,
         penTip
       );
     }
@@ -524,11 +545,7 @@ export function drawNeuralWordRun(
     prevExitPt = variant.ex ? mapPt(variant.ex[0], variant.ex[1]) : null;
     prevWasConnectable = isConnectable;
 
-    const spacingJitter =
-      opts.joinStyle === 'cursive'
-        ? (rng() - 0.5) * 0.22 * motorChaos
-        : (rng() - 0.5) * 0.48 * motorChaos;
-    cursorX += Math.max(2, advance + spacingJitter);
+    cursorX += Math.max(2, advance + charMotor.spacingDeltaPx);
   }
 
   ctx.restore();

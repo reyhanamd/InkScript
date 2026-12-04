@@ -1,4 +1,9 @@
 import {
+  cleanEquationText,
+  cleanInlineMarkdown,
+  extractLeadTitlePrefix,
+} from './content-processor';
+import {
   AnswerItem,
   AssignmentSettings,
   HandwritingFormattingPreset,
@@ -173,21 +178,7 @@ export function getPageGeometry(
 }
 
 function stripInlineMarkdown(text: string): string {
-  return text
-    .replace(/\*\*(.+?)\*\*/g, '$1')
-    .replace(/__(.+?)__/g, '$1')
-    .replace(/`([^`]+)`/g, '$1')
-    .trim();
-}
-
-function extractLeadTitlePrefix(text: string): string | undefined {
-  const dashIdx = text.indexOf(' - ');
-  const enDashIdx = text.indexOf(' — ');
-  const colonIdx = text.indexOf(': ');
-  const candidates = [dashIdx, enDashIdx, colonIdx].filter((i) => i > 2 && i <= 42);
-  if (candidates.length === 0) return undefined;
-  const cut = Math.min(...candidates);
-  return text.slice(0, cut).trim();
+  return cleanInlineMarkdown(text);
 }
 
 /**
@@ -373,10 +364,7 @@ export function parseStructuredAnswer(
       (trimmed.startsWith('$$') && trimmed.endsWith('$$') && trimmed.length > 4) ||
       /^Equation:\s*/i.test(trimmed)
     ) {
-      const eq = trimmed
-        .replace(/^\$\$|\$\$$/g, '')
-        .replace(/^Equation:\s*/i, '')
-        .trim();
+      const eq = cleanEquationText(trimmed);
       blocks.push({
         type: 'equation',
         questionId,
@@ -389,7 +377,7 @@ export function parseStructuredAnswer(
       blocks.push({
         type: 'diagram',
         questionId,
-        text: trimmed.replace(/^\[|\]$/g, ''),
+        text: cleanInlineMarkdown(trimmed.replace(/^\[|\]$/g, '')),
       });
       continue;
     }
@@ -454,38 +442,76 @@ function wrapTextToWidth(
   measureFn?: (s: string) => number,
   preserveLeadingIndent = false
 ): string[] {
-  const leadingSpaces = preserveLeadingIndent ? text.match(/^( +)/)?.[1] || '' : '';
-  const clean = text.trim();
-  if (!clean) return [''];
-
   const widthOf = (s: string) =>
     measureFn ? measureFn(s) : s.length * avgCharWidthPx;
 
-  const fullText = `${leadingSpaces}${clean}`;
-  if (widthOf(fullText) <= maxWidthPx) return [fullText];
+  if (preserveLeadingIndent) {
+    const leadingSpaces = text.match(/^( +)/)?.[1] || '';
+    const body = text.slice(leadingSpaces.length).replace(/\s+$/, '');
+    if (!body) return [''];
+
+    const fullText = `${leadingSpaces}${body}`;
+    if (widthOf(fullText) <= maxWidthPx) return [fullText];
+
+    // Preserve internal multi-space column alignment while wrapping long code lines
+    const segments = body.match(/ *\S+/g) || [body];
+    const lines: string[] = [];
+    let current = '';
+
+    for (const seg of segments) {
+      const activeIndent = lines.length === 0 ? leadingSpaces : `${leadingSpaces}  `;
+      const candidate = current ? `${current}${seg}` : `${activeIndent}${seg.trimStart()}`;
+      if (widthOf(candidate) <= maxWidthPx) {
+        current = candidate;
+      } else {
+        if (current) lines.push(current);
+        const nextIndent = lines.length === 0 ? leadingSpaces : `${leadingSpaces}  `;
+        const trimmedSeg = seg.trimStart();
+        const prefixedWord = `${nextIndent}${trimmedSeg}`;
+        if (widthOf(prefixedWord) <= maxWidthPx) {
+          current = prefixedWord;
+        } else {
+          let chunk = nextIndent;
+          for (const ch of trimmedSeg) {
+            if (widthOf(chunk + ch) > maxWidthPx && chunk.trim().length > 0) {
+              lines.push(chunk);
+              chunk = `${leadingSpaces}  ${ch}`;
+            } else {
+              chunk += ch;
+            }
+          }
+          current = chunk;
+        }
+      }
+    }
+    if (current) lines.push(current);
+    return lines;
+  }
+
+  const clean = text.trim();
+  if (!clean) return [''];
+
+  if (widthOf(clean) <= maxWidthPx) return [clean];
 
   const words = clean.split(/\s+/);
   const lines: string[] = [];
   let current = '';
 
   for (const word of words) {
-    const activeIndent = lines.length === 0 ? leadingSpaces : `${leadingSpaces}  `;
-    const candidate = current ? `${current} ${word}` : `${activeIndent}${word}`;
+    const candidate = current ? `${current} ${word}` : word;
     if (widthOf(candidate) <= maxWidthPx) {
       current = candidate;
     } else {
       if (current) lines.push(current);
-      const nextIndent = lines.length === 0 ? leadingSpaces : `${leadingSpaces}  `;
-      const prefixedWord = `${nextIndent}${word}`;
-      if (widthOf(prefixedWord) <= maxWidthPx) {
-        current = prefixedWord;
+      if (widthOf(word) <= maxWidthPx) {
+        current = word;
       } else {
         // Hard-break very long token (URL or long identifier)
-        let chunk = nextIndent;
+        let chunk = '';
         for (const ch of word) {
-          if (widthOf(chunk + ch) > maxWidthPx && chunk.trim().length > 0) {
+          if (widthOf(chunk + ch) > maxWidthPx && chunk.length > 0) {
             lines.push(chunk);
-            chunk = `${leadingSpaces}  ${ch}`;
+            chunk = `  ${ch}`;
           } else {
             chunk += ch;
           }
@@ -498,8 +524,169 @@ function wrapTextToWidth(
   return lines;
 }
 
+function buildRenderedLinesForBlock(
+  block: ContentBlock,
+  geometry: PageGeometry,
+  avgCharWidthPx: number,
+  measureFn?: (s: string) => number
+): RenderedLine[] {
+  if (block.type === 'page-break') return [];
+
+  if (block.type === 'question-header') {
+    const wrapped = wrapTextToWidth(
+      block.text,
+      geometry.printableWidthPx,
+      avgCharWidthPx,
+      measureFn
+    );
+    return wrapped.map((lineText, idx) => ({
+      blockType: 'question-header',
+      questionId: block.questionId,
+      text: lineText,
+      marginMarker: idx === 0 ? block.marginMarker : undefined,
+      indentPx: 0,
+      isHeading: true,
+      gapBeforeLines: idx === 0 ? 1 : 0,
+    }));
+  }
+
+  if (block.type === 'heading' || block.type === 'subheading') {
+    const wrapped = wrapTextToWidth(
+      block.text,
+      geometry.printableWidthPx,
+      avgCharWidthPx,
+      measureFn
+    );
+    return wrapped.map((lineText, idx) => ({
+      blockType: block.type,
+      questionId: block.questionId,
+      text: lineText,
+      marginMarker: idx === 0 ? block.marginMarker : undefined,
+      highlightColor: block.highlightColor,
+      indentPx: 0,
+      isHeading: true,
+      gapBeforeLines: idx === 0 ? 1 : 0,
+    }));
+  }
+
+  if (block.type === 'bullet' || block.type === 'numbered') {
+    const indent = block.isCircledNumber ? 26 : 22;
+    const wrapped = wrapTextToWidth(
+      block.text,
+      Math.max(120, geometry.printableWidthPx - indent),
+      avgCharWidthPx,
+      measureFn
+    );
+    return wrapped.map((lineText, idx) => ({
+      blockType: block.type,
+      questionId: block.questionId,
+      text: lineText,
+      marker: idx === 0 ? block.marker : undefined,
+      marginMarker: idx === 0 ? block.marginMarker : undefined,
+      isCircledNumber: idx === 0 ? block.isCircledNumber : false,
+      underlinePrefix: idx === 0 ? block.underlinePrefix : undefined,
+      indentPx: indent,
+    }));
+  }
+
+  if (block.type === 'code') {
+    const codeLines = block.text.split('\n');
+    const out: RenderedLine[] = [];
+    codeLines.forEach((cl, idx) => {
+      const safeLine = cl.replace(/\t/g, '    ');
+      const wrapped = wrapTextToWidth(
+        safeLine || ' ',
+        Math.max(120, geometry.printableWidthPx - 28),
+        avgCharWidthPx * 0.92,
+        measureFn,
+        true
+      );
+      wrapped.forEach((wLine, wIdx) => {
+        out.push({
+          blockType: 'code',
+          questionId: block.questionId,
+          text: wLine,
+          marginMarker: idx === 0 && wIdx === 0 ? block.marginMarker : undefined,
+          indentPx: 18,
+          isCode: true,
+          gapBeforeLines: idx === 0 && wIdx === 0 ? 1 : 0,
+        });
+      });
+    });
+    return out;
+  }
+
+  if (block.type === 'equation') {
+    const wrapped = wrapTextToWidth(
+      block.text,
+      Math.max(120, geometry.printableWidthPx - 36),
+      avgCharWidthPx,
+      measureFn
+    );
+    return wrapped.map((lineText, idx) => ({
+      blockType: 'equation',
+      questionId: block.questionId,
+      text: lineText,
+      marginMarker: idx === 0 ? block.marginMarker : undefined,
+      indentPx: 24,
+      isEquation: true,
+      gapBeforeLines: idx === 0 ? 1 : 0,
+    }));
+  }
+
+  if (block.type === 'diagram') {
+    const wrapped = wrapTextToWidth(
+      block.text,
+      Math.max(120, geometry.printableWidthPx - 32),
+      avgCharWidthPx,
+      measureFn
+    );
+    return wrapped.map((lineText, idx) => ({
+      blockType: 'diagram',
+      questionId: block.questionId,
+      text: lineText,
+      marginMarker: idx === 0 ? block.marginMarker : undefined,
+      indentPx: 16,
+      isDiagram: true,
+      gapBeforeLines: idx === 0 ? 1 : 0,
+    }));
+  }
+
+  if (block.type === 'table' && block.rows) {
+    return block.rows.map((row, rIdx) => ({
+      blockType: 'table',
+      questionId: block.questionId,
+      text: row.join(' | '),
+      marginMarker: rIdx === 0 ? block.marginMarker : undefined,
+      tableRow: row,
+      isTableHeader: rIdx === 0,
+      indentPx: 6,
+      gapBeforeLines: rIdx === 0 ? 1 : 0,
+    }));
+  }
+
+  const wrapped = wrapTextToWidth(
+    block.text,
+    geometry.printableWidthPx,
+    avgCharWidthPx,
+    measureFn
+  );
+  return wrapped.map((lineText, idx) => ({
+    blockType: 'paragraph',
+    questionId: block.questionId,
+    text: lineText,
+    marginMarker: idx === 0 ? block.marginMarker : undefined,
+    indentPx: 0,
+  }));
+}
+
+function isHeadingBlockType(type: ContentBlockType): boolean {
+  return type === 'question-header' || type === 'heading' || type === 'subheading';
+}
+
 /**
- * Paginates structured blocks onto concrete pages respecting line heights and block types.
+ * Paginates structured blocks onto concrete pages respecting line heights,
+ * orphan-heading protection, short-block integrity, clean code splits, and repeating table headers.
  */
 export function paginateBlocks(
   blocks: ContentBlock[],
@@ -519,6 +706,11 @@ export function paginateBlocks(
     template.fontSize * widthFactor + template.characterSpacing
   );
 
+  const prepared = blocks.map((block) => ({
+    block,
+    lines: buildRenderedLinesForBlock(block, geometry, avgCharWidthPx, measureFn),
+  }));
+
   const pages: PagePlan[] = [];
   let currentLines: RenderedLine[] = [];
   let currentQIds = new Set<string>();
@@ -533,10 +725,12 @@ export function paginateBlocks(
     currentQIds = new Set<string>();
   };
 
-  const pushLine = (line: RenderedLine) => {
+  const pushLine = (line: RenderedLine): boolean => {
+    let didFlush = false;
     const gap = line.gapBeforeLines ?? 0;
     if (currentLines.length + gap + 1 > geometry.linesPerPage && currentLines.length > 0) {
       flushPage();
+      didFlush = true;
     }
     if (currentLines.length > 0 && gap > 0) {
       for (let g = 0; g < gap; g++) {
@@ -550,182 +744,173 @@ export function paginateBlocks(
     }
     currentQIds.add(line.questionId);
     currentLines.push(line);
+    return didFlush;
   };
 
-  for (let bIdx = 0; bIdx < blocks.length; bIdx++) {
-    const block = blocks[bIdx];
+  for (let bIdx = 0; bIdx < prepared.length; bIdx++) {
+    const { block, lines } = prepared[bIdx];
 
     if (block.type === 'page-break') {
       if (currentLines.length > 0) flushPage();
       continue;
     }
 
-    if (block.type === 'question-header') {
-      const wrapped = wrapTextToWidth(
-        block.text,
-        geometry.printableWidthPx,
-        avgCharWidthPx,
-        measureFn
-      );
-      wrapped.forEach((lineText, idx) => {
-        pushLine({
-          blockType: 'question-header',
-          questionId: block.questionId,
-          text: lineText,
-          marginMarker: idx === 0 ? block.marginMarker : undefined,
-          indentPx: 0,
-          isHeading: true,
-          gapBeforeLines: idx === 0 && currentLines.length > 0 ? 1 : 0,
-        });
-      });
-      continue;
+    if (lines.length === 0) continue;
+
+    // 1. Orphan heading protection: keep headings/question headers with at least 1-2 lines of following content
+    if (isHeadingBlockType(block.type) && currentLines.length > 0) {
+      let neededLines = (lines[0].gapBeforeLines ?? 0) + lines.length;
+      let lookIdx = bIdx + 1;
+      let chainedHeadings = 0;
+      while (
+        lookIdx < prepared.length &&
+        chainedHeadings < 2 &&
+        isHeadingBlockType(prepared[lookIdx].block.type)
+      ) {
+        const nextH = prepared[lookIdx].lines;
+        if (nextH.length > 0) {
+          neededLines += (nextH[0].gapBeforeLines ?? 0) + nextH.length;
+        }
+        lookIdx++;
+        chainedHeadings++;
+      }
+
+      if (lookIdx < prepared.length && prepared[lookIdx].block.type !== 'page-break') {
+        const follow = prepared[lookIdx];
+        if (follow.lines.length > 0) {
+          const followGap = follow.lines[0].gapBeforeLines ?? 0;
+          const minFollow = Math.min(
+            follow.lines.length,
+            follow.block.type === 'code' || follow.block.type === 'table' ? 3 : 2
+          );
+          neededLines += followGap + minFollow;
+        }
+      }
+
+      if (
+        currentLines.length + neededLines > geometry.linesPerPage &&
+        neededLines <= geometry.linesPerPage
+      ) {
+        flushPage();
+      }
     }
 
-    if (block.type === 'heading' || block.type === 'subheading') {
-      const wrapped = wrapTextToWidth(
-        block.text,
-        geometry.printableWidthPx,
-        avgCharWidthPx,
-        measureFn
-      );
-      wrapped.forEach((lineText, idx) => {
-        pushLine({
-          blockType: block.type,
-          questionId: block.questionId,
-          text: lineText,
-          marginMarker: idx === 0 ? block.marginMarker : undefined,
-          highlightColor: block.highlightColor,
-          indentPx: 0,
-          isHeading: true,
-          gapBeforeLines: idx === 0 && currentLines.length > 0 ? 1 : 0,
-        });
-      });
-      continue;
+    // 2. Keep short paragraphs (2-3 lines) whole when only 1 line remains at bottom
+    if (
+      block.type === 'paragraph' &&
+      currentLines.length > 0 &&
+      lines.length >= 2 &&
+      lines.length <= 3 &&
+      geometry.linesPerPage - currentLines.length < lines.length &&
+      lines.length <= geometry.linesPerPage
+    ) {
+      flushPage();
     }
 
-    if (block.type === 'bullet' || block.type === 'numbered') {
-      const indent = block.isCircledNumber ? 26 : 22;
-      const wrapped = wrapTextToWidth(
-        block.text,
-        Math.max(120, geometry.printableWidthPx - indent),
-        avgCharWidthPx,
-        measureFn
-      );
-      wrapped.forEach((lineText, idx) => {
-        pushLine({
-          blockType: block.type,
-          questionId: block.questionId,
-          text: lineText,
-          marker: idx === 0 ? block.marker : undefined,
-          marginMarker: idx === 0 ? block.marginMarker : undefined,
-          isCircledNumber: idx === 0 ? block.isCircledNumber : false,
-          underlinePrefix: idx === 0 ? block.underlinePrefix : undefined,
-          indentPx: indent,
-        });
-      });
-      continue;
-    }
-
+    // 3. Code block integrity & clean statement-boundary splitting
     if (block.type === 'code') {
-      const codeLines = block.text.split('\n');
-      codeLines.forEach((cl, idx) => {
-        const safeLine = cl.replace(/\t/g, '    ');
-        const wrapped = wrapTextToWidth(
-          safeLine || ' ',
-          Math.max(120, geometry.printableWidthPx - 28),
-          avgCharWidthPx * 0.92,
-          measureFn,
-          true
-        );
-        wrapped.forEach((wLine, wIdx) => {
-          pushLine({
-            blockType: 'code',
-            questionId: block.questionId,
-            text: wLine,
-            marginMarker: idx === 0 && wIdx === 0 ? block.marginMarker : undefined,
-            indentPx: 18,
-            isCode: true,
-            gapBeforeLines: idx === 0 && wIdx === 0 && currentLines.length > 0 ? 1 : 0,
+      const gap = currentLines.length > 0 ? lines[0].gapBeforeLines ?? 0 : 0;
+      const fitsWholeOnFreshPage = lines.length <= geometry.linesPerPage;
+
+      if (
+        currentLines.length > 0 &&
+        lines.length <= Math.min(10, geometry.linesPerPage - 1) &&
+        fitsWholeOnFreshPage &&
+        currentLines.length + gap + lines.length > geometry.linesPerPage
+      ) {
+        flushPage();
+      } else if (
+        currentLines.length > 0 &&
+        geometry.linesPerPage - currentLines.length - gap < Math.min(3, lines.length)
+      ) {
+        flushPage();
+      }
+
+      let cursor = 0;
+      while (cursor < lines.length) {
+        const activeGap = currentLines.length > 0 && cursor === 0 ? lines[0].gapBeforeLines ?? 0 : 0;
+        const available = geometry.linesPerPage - currentLines.length - activeGap;
+        const remainingCount = lines.length - cursor;
+
+        if (available <= 0 && currentLines.length > 0) {
+          flushPage();
+          continue;
+        }
+
+        if (remainingCount <= available || available <= 3) {
+          const countToPush = Math.min(remainingCount, Math.max(1, available));
+          for (let k = 0; k < countToPush; k++) {
+            pushLine(lines[cursor++]);
+          }
+          if (cursor < lines.length) flushPage();
+          continue;
+        }
+
+        // Look back up to 4 lines from the page bottom for a blank line or statement terminator (`}` or `;`)
+        let splitCount = available;
+        const minKeep = Math.max(2, available - 4);
+        for (let probe = available; probe >= minKeep; probe--) {
+          const candidateText = lines[cursor + probe - 1].text.trim();
+          if (candidateText === '' || /[};]\s*$/.test(candidateText)) {
+            splitCount = probe;
+            break;
+          }
+        }
+
+        for (let k = 0; k < splitCount; k++) {
+          pushLine(lines[cursor++]);
+        }
+        if (cursor < lines.length) {
+          flushPage();
+        }
+      }
+      continue;
+    }
+
+    // 4. Table integrity & repeating header row on multi-page table split
+    if (block.type === 'table') {
+      const gap = currentLines.length > 0 ? lines[0].gapBeforeLines ?? 0 : 0;
+      if (
+        currentLines.length > 0 &&
+        lines.length <= 8 &&
+        lines.length <= geometry.linesPerPage &&
+        currentLines.length + gap + lines.length > geometry.linesPerPage
+      ) {
+        flushPage();
+      } else if (
+        currentLines.length > 0 &&
+        geometry.linesPerPage - currentLines.length - gap < Math.min(2, lines.length)
+      ) {
+        flushPage();
+      }
+
+      const headerTemplate = lines[0];
+      for (let rIdx = 0; rIdx < lines.length; rIdx++) {
+        const didFlush = pushLine(lines[rIdx]);
+        if (didFlush && rIdx > 0 && headerTemplate) {
+          // Insert repeating header right before the newly flushed data row
+          const justPushed = currentLines.pop()!;
+          currentLines.push({
+            ...headerTemplate,
+            gapBeforeLines: 0,
+            marginMarker: undefined,
+            isTableHeader: true,
           });
-        });
-      });
+          if (currentLines.length + 1 <= geometry.linesPerPage) {
+            currentLines.push(justPushed);
+          } else {
+            flushPage();
+            currentLines.push(justPushed);
+          }
+        }
+      }
       continue;
     }
 
-    if (block.type === 'equation') {
-      const wrapped = wrapTextToWidth(
-        block.text,
-        Math.max(120, geometry.printableWidthPx - 36),
-        avgCharWidthPx,
-        measureFn
-      );
-      wrapped.forEach((lineText, idx) => {
-        pushLine({
-          blockType: 'equation',
-          questionId: block.questionId,
-          text: lineText,
-          marginMarker: idx === 0 ? block.marginMarker : undefined,
-          indentPx: 24,
-          isEquation: true,
-          gapBeforeLines: idx === 0 && currentLines.length > 0 ? 1 : 0,
-        });
-      });
-      continue;
+    // Standard block emission
+    for (const line of lines) {
+      pushLine(line);
     }
-
-    if (block.type === 'diagram') {
-      const wrapped = wrapTextToWidth(
-        block.text,
-        Math.max(120, geometry.printableWidthPx - 32),
-        avgCharWidthPx,
-        measureFn
-      );
-      wrapped.forEach((lineText, idx) => {
-        pushLine({
-          blockType: 'diagram',
-          questionId: block.questionId,
-          text: lineText,
-          marginMarker: idx === 0 ? block.marginMarker : undefined,
-          indentPx: 16,
-          isDiagram: true,
-          gapBeforeLines: idx === 0 && currentLines.length > 0 ? 1 : 0,
-        });
-      });
-      continue;
-    }
-
-    if (block.type === 'table' && block.rows) {
-      block.rows.forEach((row, rIdx) => {
-        pushLine({
-          blockType: 'table',
-          questionId: block.questionId,
-          text: row.join(' | '),
-          marginMarker: rIdx === 0 ? block.marginMarker : undefined,
-          tableRow: row,
-          isTableHeader: rIdx === 0,
-          indentPx: 6,
-          gapBeforeLines: rIdx === 0 && currentLines.length > 0 ? 1 : 0,
-        });
-      });
-      continue;
-    }
-
-    // Default paragraph
-    const wrapped = wrapTextToWidth(
-      block.text,
-      geometry.printableWidthPx,
-      avgCharWidthPx,
-      measureFn
-    );
-    wrapped.forEach((lineText, idx) => {
-      pushLine({
-        blockType: 'paragraph',
-        questionId: block.questionId,
-        text: lineText,
-        marginMarker: idx === 0 ? block.marginMarker : undefined,
-        indentPx: 0,
-      });
-    });
   }
 
   if (currentLines.length > 0 || pages.length === 0) {

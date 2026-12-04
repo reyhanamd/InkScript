@@ -81,7 +81,7 @@ export default function HandwrittenSamplePreview({
       headerTitle: 'Computer Science — Assignment 1',
       pageNumberPosition: compact ? 'none' : 'bottom-right',
       humanMistakes: compact ? 'none' : 'subtle',
-      paperWear: compact ? 'clean' : 'subtle',
+      paperWear: 'clean',
       naturalMarginDrift: !compact,
       inkVariation: true,
       margins: compact

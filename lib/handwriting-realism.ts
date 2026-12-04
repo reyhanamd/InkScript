@@ -196,8 +196,8 @@ export const PDF_FORMATION_OPTIONS: {
     id: 'standard',
     label: 'Clean Print PDF',
     description: 'High-DPI crisp PDF export with minimal compression.',
-    scale: 2.55,
-    jpegQuality: 0.94,
+    scale: 2.75,
+    jpegQuality: 0.95,
     forceGrayscale: false,
   },
   {
@@ -365,17 +365,17 @@ export function computePageFoldProfile(params: {
       strength: baseStrength,
     });
   } else if (variant === 2) {
-    // Off-center vertical/booklet fold (left or right side, not 50%)
+    // Subtle outer-edge vertical bend (strictly away from center)
     const isLeftSide = unit(4) > 0.5;
-    const x = widthPx * (isLeftSide ? 0.28 + unit(2) * 0.11 : 0.61 + unit(2) * 0.12);
-    const tilt = (unit(3) - 0.5) * 16;
+    const x = widthPx * (isLeftSide ? 0.14 + unit(2) * 0.08 : 0.78 + unit(2) * 0.09);
+    const tilt = (unit(3) - 0.5) * 14;
     lines.push({
       orientation: 'vertical',
       x1: x - tilt * 0.5,
       y1: 0,
       x2: x + tilt * 0.5,
       y2: heightPx,
-      strength: baseStrength * 0.95,
+      strength: baseStrength * 0.65,
     });
   } else if (variant === 3) {
     // Diagonal bag/corner bend across one quadrant
@@ -383,34 +383,37 @@ export function computePageFoldProfile(params: {
     if (fromTop) {
       lines.push({
         orientation: 'diagonal',
-        x1: widthPx * (0.52 + unit(2) * 0.18),
+        x1: widthPx * (0.58 + unit(2) * 0.18),
         y1: 0,
         x2: widthPx,
-        y2: heightPx * (0.22 + unit(3) * 0.16),
-        strength: baseStrength * 0.95,
+        y2: heightPx * (0.18 + unit(3) * 0.14),
+        strength: baseStrength * 0.75,
       });
     } else {
       lines.push({
         orientation: 'diagonal',
         x1: 0,
-        y1: heightPx * (0.64 + unit(2) * 0.16),
-        x2: widthPx * (0.36 + unit(3) * 0.18),
+        y1: heightPx * (0.72 + unit(2) * 0.12),
+        x2: widthPx * (0.28 + unit(3) * 0.14),
         y2: heightPx,
-        strength: baseStrength * 0.95,
+        strength: baseStrength * 0.75,
       });
     }
   } else if (variant === 4) {
-    // Slight off-center half fold (never dead 50% flat)
-    const above = unit(4) > 0.5;
-    const y = heightPx * (above ? 0.41 + unit(2) * 0.05 : 0.54 + unit(2) * 0.05);
-    const tilt = (unit(3) - 0.5) * 22;
+    // Gentle lower corner dog-ear + subtle outer corner diagonal crease (away from center)
+    const isBottom = unit(4) > 0.35;
+    cornerFolds.push({
+      corner: isBottom ? 'bottom-right' : 'top-right',
+      sizePx: 40 + unit(2) * 28,
+      strength: baseStrength * 0.85,
+    });
     lines.push({
-      orientation: 'horizontal',
-      x1: 0,
-      y1: y - tilt * 0.5,
+      orientation: 'diagonal',
+      x1: widthPx * (0.72 + unit(3) * 0.12),
+      y1: isBottom ? heightPx : 0,
       x2: widthPx,
-      y2: y + tilt * 0.5,
-      strength: baseStrength,
+      y2: isBottom ? heightPx * (0.82 - unit(5) * 0.08) : heightPx * (0.16 + unit(5) * 0.08),
+      strength: baseStrength * 0.6,
     });
   } else {
     // Corner dog-ear fold + gentle partial side bend
